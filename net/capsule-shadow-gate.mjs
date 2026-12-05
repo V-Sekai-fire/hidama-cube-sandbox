@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { suite } from "./check.mjs";
 import { scalarGlslFunctions } from "./scalar-glsl.mjs";
+import { EYE_FRUSTUMS, standInSession } from "./xr-stand-in.mjs";
 
 const { test, run } = suite("capsule shadow gate");
 
@@ -348,27 +349,6 @@ test("the page shades the ground and the cubes with capsule shadows from its own
 });
 
 
-// Immersive VR, without a headset: the page's Babylon build under its NullEngine, and Babylon's own XR
-// camera fed two eyes by a stand-in session, as a headset gives them: each eye with its own pose, its own
-// off-centre projection (column-major, looking down -z) and its half of the framebuffer.
-function eyeProjection(left, right, bottom, top) {
-	const near = 0.1, far = 100;
-	return Float32Array.from([2 / (right - left), 0, 0, 0, 0, 2 / (top - bottom), 0, 0,
-		(right + left) / (right - left), (top + bottom) / (top - bottom), -(far + near) / (far - near), -1, 0, 0, (-2 * far * near) / (far - near), 0]);
-}
-function standInSession(BABYLON) {
-	const down = { x: Math.sin(-0.15), y: 0, z: 0, w: Math.cos(-0.15) };
-	const eye = (side, x, projection) => ({ eye: side, transform: { position: { x, y: 1.6, z: 2 }, orientation: down }, projectionMatrix: projection });
-	const pose = { emulatedPosition: false, transform: { position: { x: 0, y: 1.6, z: 2 }, orientation: down },
-		views: [eye("left", -0.032, eyeProjection(-1.1, 0.9, -1, 1.05)), eye("right", 0.032, eyeProjection(-0.9, 1.1, -1, 1.05))] };
-	return {
-		onXRSessionInit: new BABYLON.Observable(), onXRFrameObservable: new BABYLON.Observable(), onWorldScaleFactorChangedObservable: new BABYLON.Observable(),
-		worldScalingFactor: 1, referenceSpace: {}, currentFrame: { getViewerPose: () => pose },
-		updateRenderState() {}, getRenderTargetTextureForView: () => null,
-		trySetViewportForView(viewport, view) { viewport.x = view.eye === "left" ? 0 : 0.5; viewport.y = 0; viewport.width = 0.5; viewport.height = 1; return true; },
-	};
-}
-
 test("in immersive VR each eye draws its own target, and its receivers read that target", async () => {
 	assert.ok(process.env.SCENE_LIBRARY_SCRIPT, "SCENE_LIBRARY_SCRIPT names the Babylon build the page loads");
 	const BABYLON = createRequire(import.meta.url)(process.env.SCENE_LIBRARY_SCRIPT);
@@ -425,7 +405,7 @@ test("in immersive VR each eye draws its own target, and its receivers read that
 	assert.ok(!read.has(headset), "nothing draws for the camera with eyes");
 	// The tiles use each eye's own frustum: the edges of the projections the session gave.
 	const slopes = eyes.map((eye) => Object.values(cameraView(eye).frustum));
-	[[-1.1, 0.9, -1, 1.05], [-0.9, 1.1, -1, 1.05]].forEach((expected, index) => expected.forEach((edge, side) => close(slopes[index][side], edge, `eye ${index} frustum edge ${side}`, 1e-6)));
+	EYE_FRUSTUMS.forEach((expected, index) => expected.forEach((edge, side) => close(slopes[index][side], edge, `eye ${index} frustum edge ${side}`, 1e-6)));
 	eyes.forEach((eye) => close(cameraView(eye).eye.x, eye.globalPosition.x, "the eye's position", 1e-6));
 	// Each target draws the ground after the cubes, so that the depth test leaves it unshaded under them.
 	// The null engine uploads no texture, so it never marks a raw one ready; mark them as a GPU would.
