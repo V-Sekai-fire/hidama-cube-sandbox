@@ -154,12 +154,11 @@ uniform vec3 holderColor;
 void main(void) { gl_FragColor = vec4(holderColor, 1.0); }
 `;
 
-// Outlines the marked meshes in the page's view. In immersive VR each eye would need its own targets, so
-// there a marked mesh keeps Babylon's edge lines instead. With nothing marked, nothing is drawn.
+// Outlines the marked meshes in the page's view; immersive VR draws no outline. With
+// nothing marked, nothing is drawn.
 export function jumpFloodOutlineRenderer(BABYLON, scene, { renderPixelsPerCssPixel }) {
 	const engine = scene.getEngine(), caps = engine.getCaps();
 	const marked = new Map();
-	let edgesShown = false;
 	const halfFloatExact = () => Math.max(engine.getRenderWidth(), engine.getRenderHeight()) <= 2048;
 	const seedType = caps.textureFloatRender ? BABYLON.Constants.TEXTURETYPE_FLOAT
 		: caps.textureHalfFloatRender ? BABYLON.Constants.TEXTURETYPE_HALF_FLOAT : null;
@@ -195,14 +194,6 @@ export function jumpFloodOutlineRenderer(BABYLON, scene, { renderPixelsPerCssPix
 	}
 
 	const immersive = () => (scene.activeCamera?.rigCameras.length ?? 0) > 0;
-	function showEdges(shown) {
-		edgesShown = shown;
-		for (const [mesh, color] of marked) {
-			if (!shown) { mesh.disableEdgesRendering(); continue; }
-			mesh.enableEdgesRendering();
-			mesh.edgesWidth = 3; mesh.edgesColor = color.toColor4(1);
-		}
-	}
 
 	// The passes draw only the pixels the outline can reach: the marked meshes' screen bounds, widened by the
 	// outline. A pass reads no seed from outside them, as the reference flood reads none from past its grid.
@@ -228,9 +219,7 @@ export function jumpFloodOutlineRenderer(BABYLON, scene, { renderPixelsPerCssPix
 
 	const ready = () => maskMaterial.isReady() && seedPass.isReady() && floodPass.isReady() && compositePass.isReady();
 	scene.onAfterRenderObservable.add(() => {
-		if (marked.size === 0) return;
-		if (immersive() !== edgesShown) showEdges(!edgesShown);
-		if (edgesShown || !ready()) return;
+		if (marked.size === 0 || immersive() || !ready()) return;
 		const width = engine.getRenderWidth(), height = engine.getRenderHeight();
 		fitTargets(width, height);
 		const widthPixels = outlineWidthPixels(renderPixelsPerCssPixel());
@@ -270,11 +259,9 @@ export function jumpFloodOutlineRenderer(BABYLON, scene, { renderPixelsPerCssPix
 		mark(mesh, color) {
 			marked.set(mesh, color);
 			if (!mask.renderList.includes(mesh)) { mask.renderList.push(mesh); mask.setMaterialForRendering(mesh, maskMaterial); }
-			if (edgesShown) showEdges(true);
 		},
 		unmark(mesh) {
 			if (!marked.delete(mesh)) return;
-			mesh.disableEdgesRendering();
 			mask.renderList.splice(mask.renderList.indexOf(mesh), 1);
 		},
 	};
