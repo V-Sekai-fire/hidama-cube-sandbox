@@ -125,82 +125,59 @@ test("the page outlines held cubes with the jump flood, not with edge lines", ()
 });
 
 // Immersive VR, without a headset: the page's Babylon build under its NullEngine, two eyes from a stand-in
-// session. The null engine has no GL, so the scissor calls are recorded instead.
-async function immersiveOutline() {
+// session. The null engine has no GL, so the flood's passes are counted, not drawn.
+async function outlineScene() {
 	assert.ok(process.env.SCENE_LIBRARY_SCRIPT, "SCENE_LIBRARY_SCRIPT names the Babylon build the page loads");
 	const BABYLON = createRequire(import.meta.url)(process.env.SCENE_LIBRARY_SCRIPT);
 	const { jumpFloodOutlineRenderer } = await outline();
 	const engine = new BABYLON.NullEngine({ renderWidth: 1600, renderHeight: 900, textureSize: 512, deterministicLockstep: false, lockstepMaxSteps: 1 });
-	const scissors = [];
-	engine.enableScissor = (x, y, width, height) => scissors.push({ x, y, width, height });
-	engine.disableScissor = () => {};
+	engine.enableScissor = engine.disableScissor = () => {};
 	const scene = new BABYLON.Scene(engine);
-	new BABYLON.ArcRotateCamera("page", -Math.PI / 2.4, Math.PI / 2.9, 4.5, new BABYLON.Vector3(0, 0.9, 0), scene);
+	const pageCamera = new BABYLON.ArcRotateCamera("page", -Math.PI / 2.4, Math.PI / 2.9, 4.5, new BABYLON.Vector3(0, 0.9, 0), scene);
 	const box = BABYLON.MeshBuilder.CreateBox("held", { size: 0.18 }, scene);
 	box.position.set(0.1, 0.9, 0.4);
 	const outlines = jumpFloodOutlineRenderer(BABYLON, scene, { renderPixelsPerCssPixel: () => 1 });
 	const session = standInSession(BABYLON);
 	const headset = new BABYLON.WebXRCamera("headset", scene, session);
-	scene.activeCamera = headset;
+	scene.activeCamera = pageCamera;
+	const passes = { count: 0 };
+	const { render } = BABYLON.EffectRenderer.prototype;
+	BABYLON.EffectRenderer.prototype.render = function (...parameters) { passes.count++; return render.apply(this, parameters); };
 	const frames = async (count) => {
+		passes.count = 0;
 		for (let frame = 0; frame < count; frame++) { session.onXRFrameObservable.notifyObservers({}); scene.render(); await new Promise((resolve) => setTimeout(resolve, 20)); }
+		return passes.count;
 	};
-	return { BABYLON, engine, scene, box, outlines, headset, frames, scissors };
+	const dispose = () => { BABYLON.EffectRenderer.prototype.render = render; engine.dispose(); };
+	return { BABYLON, scene, box, outlines, pageCamera, headset, frames, dispose };
 }
 
-test("in immersive VR each eye floods its own targets, at its own size, with no edge lines", async () => {
-	const { BABYLON, engine, box, outlines, headset, frames } = await immersiveOutline();
-	outlines.mark(box, new BABYLON.Color3(1, 0.5, 0.25));
-	await frames(6);
-	const eyes = headset.rigCameras;
-	assert.equal(eyes.length, 2, "two eyes");
-	const views = eyes.map((eye) => outlines.viewOf(eye));
-	assert.ok(views[0] && views[1], "each eye has outline targets");
-	assert.notEqual(views[0].mask, views[1].mask, "the eyes share a mask");
-	for (const target of views[0].seedTargets) assert.ok(!views[1].seedTargets.includes(target), "the eyes share a flood target");
-	assert.equal(outlines.viewOf(headset), null, "the camera with eyes draws no outline itself");
-	eyes.forEach((eye, index) => {
-		const view = views[index], name = eye.isLeftCamera ? "left" : "right";
-		assert.equal(view.mask.activeCamera, eye, `the ${name} mask draws from the ${name} eye`);
-		assert.deepEqual([view.mask.getRenderWidth(), view.mask.getRenderHeight()], [800, 900], `the ${name} mask is the ${name} eye's size`);
-		for (const target of view.seedTargets) assert.deepEqual([target.width, target.height], [800, 900], `the ${name} flood targets are the ${name} eye's size`);
-		assert.equal(view.widthPixels, OWNER_OUTLINE_CSS_PIXELS, `the ${name} outline is ${OWNER_OUTLINE_CSS_PIXELS} of the eye's pixels wide`);
-	});
-	assert.ok(!box.edgesRenderer, "the held cube draws edge lines in immersive VR");
-	engine.dispose();
+test("in immersive VR a held cube has no outline: no edge lines and no flood passes", async () => {
+	const { BABYLON, scene, box, outlines, headset, frames, dispose } = await outlineScene();
+	try {
+		scene.activeCamera = headset;
+		outlines.mark(box, new BABYLON.Color3(1, 0.5, 0.25));
+		assert.equal(await frames(6), 0, "the flood ran in immersive VR");
+		assert.equal(headset.rigCameras.length, 2, "two eyes drew");
+		assert.ok(!box.edgesRenderer?.isEnabled, "the held cube draws edge lines in immersive VR");
+	} finally { dispose(); }
 });
 
-test("in immersive VR each eye's region holds the held cube as that eye projects it", async () => {
-	const { BABYLON, engine, box, outlines, headset, frames } = await immersiveOutline();
-	outlines.mark(box, new BABYLON.Color3(1, 0.5, 0.25));
-	await frames(6);
-	const regions = headset.rigCameras.map((eye) => {
-		const transform = eye.getViewMatrix().multiply(eye.getProjectionMatrix()), viewport = new BABYLON.Viewport(0, 0, 800, 900);
-		const corners = box.getBoundingInfo().boundingBox.vectorsWorld.map((point) => BABYLON.Vector3.Project(point, BABYLON.Matrix.IdentityReadOnly, transform, viewport));
-		const bounds = { left: Math.min(...corners.map((c) => c.x)), right: Math.max(...corners.map((c) => c.x)), bottom: 900 - Math.max(...corners.map((c) => c.y)), top: 900 - Math.min(...corners.map((c) => c.y)) };
-		const region = outlines.viewOf(eye).region, reach = OWNER_OUTLINE_CSS_PIXELS + 4;
-		assert.ok(region, "the eye drew a region");
-		const name = eye.isLeftCamera ? "left" : "right";
-		assert.ok(region.x <= bounds.left - OWNER_OUTLINE_CSS_PIXELS && region.x >= bounds.left - reach, `the ${name} region starts at ${region.x}, the cube at ${bounds.left}`);
-		assert.ok(region.y <= bounds.bottom - OWNER_OUTLINE_CSS_PIXELS && region.y >= bounds.bottom - reach, `the ${name} region's bottom is ${region.y}, the cube's ${bounds.bottom}`);
-		assert.ok(region.x + region.width >= bounds.right + OWNER_OUTLINE_CSS_PIXELS && region.x + region.width <= bounds.right + reach, `the ${name} region ends at ${region.x + region.width}, the cube at ${bounds.right}`);
-		assert.ok(region.y + region.height >= bounds.top + OWNER_OUTLINE_CSS_PIXELS && region.y + region.height <= bounds.top + reach, `the ${name} region's top is ${region.y + region.height}, the cube's ${bounds.top}`);
-		return region;
-	});
-	assert.notDeepEqual(regions[0], regions[1], "the eyes see the cube in the same place");
-	engine.dispose();
-});
-
-test("in immersive VR nothing is drawn when no cube is held", async () => {
-	const { BABYLON, engine, box, outlines, frames, scissors } = await immersiveOutline();
-	outlines.mark(box, new BABYLON.Color3(1, 0.5, 0.25));
-	await frames(3);
-	assert.ok(scissors.length > 0, "the held cube's outline was drawn");
-	outlines.unmark(box);
-	scissors.length = 0;
-	await frames(3);
-	assert.deepEqual(scissors, [], "a pass ran with no cube held");
-	engine.dispose();
+test("the page's camera outlines a held cube before and after immersive VR, and with nothing held draws nothing", async () => {
+	const { BABYLON, scene, box, outlines, pageCamera, headset, frames, dispose } = await outlineScene();
+	try {
+		assert.equal(await frames(3), 0, "the flood ran with nothing held");
+		outlines.mark(box, new BABYLON.Color3(1, 0.5, 0.25));
+		assert.ok(await frames(3) > 0, "the page's camera drew no outline");
+		scene.activeCamera = headset;
+		assert.equal(await frames(3), 0, "the flood ran in immersive VR");
+		assert.ok(!box.edgesRenderer?.isEnabled, "the held cube draws edge lines in immersive VR");
+		scene.activeCamera = pageCamera;
+		assert.ok(await frames(3) > 0, "the page's camera drew no outline after immersive VR");
+		assert.ok(!box.edgesRenderer?.isEnabled, "the held cube draws edge lines after immersive VR");
+		outlines.unmark(box);
+		assert.equal(await frames(3), 0, "the flood ran after the cube was let go");
+	} finally { dispose(); }
 });
 
 await run();
