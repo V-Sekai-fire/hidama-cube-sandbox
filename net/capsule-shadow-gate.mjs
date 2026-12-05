@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { suite } from "./check.mjs";
+import { scalarGlslFunctions } from "./scalar-glsl.mjs";
 
 const { test, run } = suite("capsule shadow gate");
 
@@ -14,25 +15,14 @@ const { test, run } = suite("capsule shadow gate");
 const capsuleShadow = () => import("./capsule-shadow.mjs");
 const tableGenerator = () => import("./cone-occlusion-table-generator.mjs");
 
-const clamp = (value, low, high) => Math.min(Math.max(value, low), high);
-const BUILTINS = {
-	abs: Math.abs, min: Math.min, max: Math.max, sqrt: Math.sqrt, cos: Math.cos, asin: Math.asin, acos: Math.acos, clamp,
-	mix: (from, to, share) => from + (to - from) * share,
-	smoothstep: (start, end, value) => { const share = clamp((value - start) / (end - start), 0, 1); return share * share * (3 - 2 * share); },
-};
-// The shader functions use only float scalars, so a float declaration is the only change JavaScript needs.
 // The table lookup is the module's own mirror of the shader's bilinear read, on the page's cone slice.
 const translated = new Map();
 async function shader() {
 	const { OCCLUDER_FUNCTIONS, sampleConeTable, capsuleShadowLighting } = await capsuleShadow();
 	if (translated.has(OCCLUDER_FUNCTIONS)) return translated.get(OCCLUDER_FUNCTIONS);
-	const body = OCCLUDER_FUNCTIONS.replace(/\/\/[^\n]*/g, "")
-		.replace(/\bfloat\s+(\w+)\s*\(([^)]*)\)\s*\{/g, (_, name, parameters) => `function ${name}(${parameters.replace(/\bfloat\s+/g, "")}) {`)
-		.replace(/\bfloat\s+(\w+)\s*=/g, "let $1 =");
-	assert.doesNotMatch(body, /\b(float|int|vec[234]|uniform)\b/, "the shader functions stay in float scalars");
 	const { slice } = capsuleShadowLighting({ x: 0, y: -1, z: 0 }, 1, 1);
 	const occluderConeTable = (across, band) => sampleConeTable(across, band, slice);
-	const functions = new Function(...Object.keys(BUILTINS), "occluderConeTable", `${body}\nreturn { occluderDirect, occluderAmbient, occluderVisibility };`)(...Object.values(BUILTINS), occluderConeTable);
+	const functions = scalarGlslFunctions(OCCLUDER_FUNCTIONS, ["occluderDirect", "occluderAmbient", "occluderVisibility"], { occluderConeTable });
 	translated.set(OCCLUDER_FUNCTIONS, functions);
 	return functions;
 }
