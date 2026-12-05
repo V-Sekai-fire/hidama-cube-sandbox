@@ -150,6 +150,7 @@
   import { PointerVelocity } from "./net/pointer-velocity.mjs";
   import { registerWebMcpTools } from "./net/webmcp.mjs";
   import { holderMarks, holderOf, playerHex } from "./net/holder-mark.mjs";
+  import { jumpFloodOutlineRenderer } from "./net/jump-flood-outline.mjs";
 
   const GRAB_RANGE = 0.28, CUBE = 0.18;
   const DT = 1 / 64; // 64 Hz, matching the hidama authoritative tick
@@ -464,12 +465,12 @@
   const holderTags = document.getElementById("holder-tags");
   const holdView = { player: PLAYER, localHolds: mine, feed: feedView.feed };
   const TAG_ABOVE = new BABYLON.Vector3(0, CUBE, 0);
+  const holderOutline = jumpFloodOutlineRenderer(BABYLON, scene, { renderPixelsPerCssPixel: () => engine.getRenderWidth() / canvas.clientWidth });
   function placeHolderMark(box, mark) {
     box.metadata.holderMark?.tag.remove();
     box.metadata.holderMark = null;
-    if (!mark) { box.disableEdgesRendering(); return; }
-    box.enableEdgesRendering();
-    box.edgesWidth = 3; box.edgesColor = color3(mark.colorToken, "#8a8a8a").toColor4(1);
+    if (!mark) { holderOutline.unmark(box); return; }
+    holderOutline.mark(box, color3(mark.colorToken, "#8a8a8a"));
     const tag = holderTags.appendChild(document.createElement("span"));
     tag.className = "holder-tag"; tag.textContent = mark.label; tag.style.setProperty("--holder-color", `var(${mark.colorToken})`);
     box.metadata.holderMark = { holderId: mark.holderId, tag };
