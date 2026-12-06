@@ -47,4 +47,35 @@ test("the itch.io build is pushed only after ci passes on main, with a pinned bu
 	assert.match(text, /[0-9a-f]{64} {2}butler\.zip" \| sha256sum -c -/);
 });
 
+const godotProject = '[application]\n\nconfig/name="hidama"\n\n[hidama]\n\nserver_host=""\n';
+
+test("the shared script writes a valid host into the Godot project", async () => {
+	const { injectGodotServerHost } = await import("./inject-server-host.mjs");
+	assert.match(injectGodotServerHost(godotProject, "zone.example.org:443"), /^\[hidama\]\n\nserver_host="zone\.example\.org:443"$/m);
+});
+
+test("planted: a bad host, or a project without the empty setting, is refused for Godot", async () => {
+	const { injectGodotServerHost } = await import("./inject-server-host.mjs");
+	for (const host of ["", "-bad.example", 'zone.example" x="']) {
+		assert.throws(() => injectGodotServerHost(godotProject, host), undefined, `accepted ${JSON.stringify(host)}`);
+	}
+	assert.throws(() => injectGodotServerHost(godotProject.replace('server_host=""', 'server_host="old.example"'), "zone.example.org"));
+	assert.throws(() => injectGodotServerHost(read("../godot/project.godot").replace("[hidama]", "[other]"), "zone.example.org"));
+	assert.doesNotThrow(() => injectGodotServerHost(read("../godot/project.godot"), "zone.example.org"));
+});
+
+test("itch.io gets the Windows export from the shared script, beside the html build", () => {
+	const text = read("../.github/workflows/itch.yml");
+	assert.match(text, /bash \.github\/scripts\/godot-windows-export\.sh/);
+	assert.match(text, /butler" push "\$RUNNER_TEMP\/windows" ifiregames\/hidama:windows/);
+	assert.match(read("../.github/scripts/godot-windows-export.sh"), /node net\/inject-server-host\.mjs godot\/project\.godot/);
+	assert.match(read("../.github/workflows/ci.yml"), /bash \.github\/scripts\/godot-windows-export\.sh/, "ci must run the same export");
+});
+
+test("the Godot project ships in neither page bundle", () => {
+	assert.match(read("../.github/workflows/pages.yml"), /run: rm -rf godot\n/, "pages.yml must leave godot/ out");
+	assert.match(read("../.gitattributes"), /^\/godot export-ignore$/m, "the itch.io archive must leave godot/ out");
+	assert.match(read("../.github/workflows/itch.yml"), /git archive HEAD/, "itch.yml must bundle with git archive");
+});
+
 run();
