@@ -25,6 +25,27 @@ test("every action the workflows use runs on Node 24", () => {
 	assert.deepEqual(workflows().flatMap(([name, text]) => outdated(name, text)), []);
 });
 
+// deploy-pages v5 can miss an artifact uploaded earlier in the same job (actions/deploy-pages#451), so the
+// Pages workflow uploads in one job and deploys in a second job that needs it.
+function deployJobNeedsUpload(p_text) {
+	const jobs = p_text.split(/\n  (?=[a-z-]+:\n)/).slice(1);
+	const upload = jobs.find((job) => /actions\/upload-pages-artifact@/.test(job));
+	const deploy = jobs.find((job) => /actions\/deploy-pages@/.test(job));
+	if (!upload || !deploy || upload === deploy) return false;
+	return new RegExp(`needs:\\s*\\[?\\s*${upload.match(/^([a-z-]+):/)[1]}\\b`).test(deploy);
+}
+
+test("the Pages deploy runs in its own job, after the upload job", () => {
+	assert.ok(deployJobNeedsUpload(fs.readFileSync(new URL("pages.yml", workflowDirectory), "utf8")));
+});
+
+test("planted: upload and deploy in one job are caught", () => {
+	const oneJob = "jobs:\n  deploy:\n    steps:\n      - uses: actions/upload-pages-artifact@v5\n      - uses: actions/deploy-pages@v5\n";
+	const twoJobs = "jobs:\n  build:\n    steps:\n      - uses: actions/upload-pages-artifact@v5\n  deploy:\n    needs: build\n    steps:\n      - uses: actions/deploy-pages@v5\n";
+	assert.equal(deployJobNeedsUpload(oneJob), false);
+	assert.equal(deployJobNeedsUpload(twoJobs), true);
+});
+
 test("planted: a Node 20 action and an unlisted action are caught", () => {
 	assert.deepEqual(outdated("planted.yml", "      - uses: actions/checkout@v4\n      - uses: actions/cache@v9\n"), [
 		"planted.yml: uses: actions/checkout@v4",
