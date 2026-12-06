@@ -31,7 +31,7 @@ jobs:
         run: node net/inject-server-host.mjs index.html
       # The Godot project is not part of the page.
       - name: Leave the Godot project out of the page
-        run: rm -rf godot
+        run: rm -rf godot flake.nix flake.lock nix
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
