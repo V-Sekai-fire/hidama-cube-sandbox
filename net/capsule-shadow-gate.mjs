@@ -48,6 +48,13 @@ const hiddenBy = async (term, occluders) => { let left = 1; for (const occluder 
 // the ratio of the two solid angles.
 const coveredOnAxis = (cone, sphereAngle) => Math.min(1, (1 - Math.cos(sphereAngle)) / (1 - Math.cos(cone)));
 const close = (actual, expected, label, tolerance = 1e-9) => assert.ok(Math.abs(actual - expected) <= tolerance, `${label}: ${actual} is not ${expected}`);
+// The page's sun, read from its DirectionalLight, so the gate checks the light the page draws with.
+const pageSun = () => {
+	const match = page().match(/new BABYLON\.DirectionalLight\("sun", new BABYLON\.Vector3\(([^)]*)\)/);
+	assert.ok(match, "the page has a sun");
+	const [x, y, z] = match[1].split(",").map(Number);
+	return { x, y, z };
+};
 const pageCone = async () => (await capsuleShadow()).capsuleShadowLighting({ x: 0, y: -1, z: 0 }, 1, 1).direct[3];
 
 test("a box fits a capsule along its longest axis, as long as the box, with equal radii", async () => {
@@ -424,6 +431,16 @@ test("in immersive VR each eye draws its own target, and its receivers read that
 		assert.equal(order.at(-1), ground, `the ${eye.name} target draws the ground last`);
 	}
 	engine.dispose();
+});
+
+test("the sun shines straight down, so a held cube's shadow marks where it will land", async () => {
+	const { capsuleShadowLighting } = await capsuleShadow();
+	const lighting = capsuleShadowLighting(pageSun(), 1.05, 0.9), toward = lighting.direct.slice(0, 3);
+	for (const height of [0.5, 1, 2]) {
+		const held = sphere([0, height, 0], 0.1);
+		close(await direct([0, 0, 0], toward, lighting.direct[3], held), coveredOnAxis(lighting.direct[3], Math.asin(0.1 / height)), `straight under a cube ${height} m up`, 0.01);
+		assert.equal(await direct([0.3, 0, 0], toward, lighting.direct[3], held), 0, `0.3 m to the side of a cube ${height} m up`);
+	}
 });
 
 await run();
