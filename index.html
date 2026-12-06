@@ -197,8 +197,8 @@
 
   const key = new BABYLON.HemisphericLight("key", new BABYLON.Vector3(0.3, 1, 0.2), scene);
   key.intensity = 0.9;
-  const sun = new BABYLON.DirectionalLight("sun", new BABYLON.Vector3(-0.5, -1, -0.4), scene);
-  sun.position = new BABYLON.Vector3(4, 8, 4); sun.intensity = 1.05;
+  const sun = new BABYLON.DirectionalLight("sun", new BABYLON.Vector3(0, -1, 0), scene); // overhead, so a shadow marks where a cube lands
+  sun.position = new BABYLON.Vector3(0, 8, 0); sun.intensity = 1.05;
 
   const ground = BABYLON.MeshBuilder.CreateGround("ground", { width: 10, height: 10 }, scene);
   const gmat = new BABYLON.StandardMaterial("gmat", scene); ground.material = gmat;
