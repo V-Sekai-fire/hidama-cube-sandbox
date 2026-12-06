@@ -47,4 +47,10 @@ test("the itch.io build is pushed only after ci passes on main, with a pinned bu
 	assert.match(text, /[0-9a-f]{64} {2}butler\.zip" \| sha256sum -c -/);
 });
 
+test("the Godot project ships in neither page bundle", () => {
+	assert.match(read("../.github/workflows/pages.yml"), /run: rm -rf godot\n/, "pages.yml must leave godot/ out");
+	assert.match(read("../.gitattributes"), /^\/godot export-ignore$/m, "the itch.io archive must leave godot/ out");
+	assert.match(read("../.github/workflows/itch.yml"), /git archive HEAD/, "itch.yml must bundle with git archive");
+});
+
 run();
