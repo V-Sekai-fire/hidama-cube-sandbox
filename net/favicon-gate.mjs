@@ -67,10 +67,11 @@ test("planted: a colour that is neither a token nor a role fails the colour chec
 	assert.deepEqual(untokened(svgColors('<rect fill="#ff00ff"/>')), ["#ff00ff"]);
 });
 
-test("the page links the static icon and starts the animated one", () => {
+// The animated icon stopped the page's hold pushes in the off-live drag smoke, so the page keeps the static one.
+test("the page links the static icon and does not start the animated one", () => {
 	const page = read("../index.html");
 	assert.match(page, /<link rel="icon" type="image\/svg\+xml" href="\.\/favicon\.svg" \/>/);
-	assert.match(page, /import \{ startFavicon \} from "\.\/net\/favicon\.mjs"/);
+	assert.doesNotMatch(page, /startFavicon/);
 });
 
 run();
