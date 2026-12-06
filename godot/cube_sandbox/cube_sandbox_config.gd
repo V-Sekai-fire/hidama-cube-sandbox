@@ -3,7 +3,8 @@
 extends RefCounted
 ## Where the cube sandbox connects, read as hidama's page reads it (spike/5020-cube-sandbox/net/config.mjs):
 ## ?gw=<session url>&disc=<discovery url>&cert=<base64url sha-256>&zone=<n>. Query parameters win over the
-## server host the publish writes into the page's hidama-server meta tag. No host and no query: no server.
+## server host the publish writes into the page's hidama-server meta tag (on desktop, the hidama/server_host
+## project setting). No host and no query: no server.
 
 const DEFAULT_ZONE := 7777
 const SESSION_PATH := "/zone"
@@ -37,10 +38,14 @@ static func from_query(p_search: String, p_server_host: String) -> Dictionary:
 	}
 
 
-## The page's query string and injected host; on desktop there is neither.
+## The page's query string and injected host. A desktop build has no page: the publish writes the host
+## into this project setting at export.
+const SERVER_HOST_SETTING := "hidama/server_host"
+
+
 static func from_page() -> Dictionary:
 	if not OS.has_feature("web"):
-		return from_query("", "")
+		return from_query("", str(ProjectSettings.get_setting(SERVER_HOST_SETTING, "")))
 	var search: Variant = JavaScriptBridge.eval("window.location.search", true)
 	var host: Variant = JavaScriptBridge.eval(
 			"document.querySelector('meta[name=\"hidama-server\"]')?.content ?? ''", true)
