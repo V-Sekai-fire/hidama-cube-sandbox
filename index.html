@@ -27,6 +27,20 @@
     top: max(var(--space-page-compact), env(safe-area-inset-top, 0px));
     max-width: min(92vw, var(--window-column));
   }
+  /* The panel starts closed so the scene is unobstructed; the summary is the one toggle, 44 px for touch. */
+  .hud > summary {
+    list-style: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+    min-width: 44px; min-height: 44px; padding: 0 var(--space-button-x); gap: .45rem;
+    background: var(--color-card); color: var(--color-ink); backdrop-filter: blur(10px);
+    border: var(--border-width) solid var(--color-rule); border-radius: var(--radius-control);
+    box-shadow: var(--shadow-card); font-family: var(--font-family-sans); font-size: var(--font-size-label);
+    touch-action: manipulation; user-select: none;
+  }
+  .hud > summary::-webkit-details-marker { display: none; }
+  .hud > summary .when-open { display: none; }
+  .hud[open] > summary .when-open { display: inline; }
+  .hud[open] > summary .when-closed { display: none; }
+  .hud[open] > .card { margin-top: var(--space-dot); }
   .card {
     background: var(--color-card); color: var(--color-ink);
     backdrop-filter: blur(10px); border: var(--border-width) solid var(--color-rule);
@@ -95,6 +109,8 @@
     border-bottom: var(--border-width) solid transparent;
   }
   .banner[hidden] { display: none; }
+  /* The banner covers the top edge, so while it shows, the panel moves to the bottom edge, reachable. */
+  .banner:not([hidden]) ~ .hud { top: auto; bottom: max(var(--space-page-compact), env(safe-area-inset-bottom, 0px)); }
   .banner.connecting { background: var(--color-lit); color: var(--color-button-text); border-bottom-color: var(--color-lit); }
   .banner.error {
     background: var(--color-bad, #b3261e); color: #fff; border-bottom-color: var(--color-bad, #b3261e);
@@ -107,7 +123,9 @@
   <canvas id="render"></canvas>
   <div id="holder-tags"></div>
   <div class="banner" id="banner" hidden></div>
-  <div class="hud"><div class="card">
+  <details class="hud">
+    <summary aria-label="Show or hide the controls"><span class="kanji">火玉</span><span class="when-closed">Controls</span><span class="when-open">Hide</span></summary>
+    <div class="card">
     <p class="kicker">hidama · spike 5020</p>
     <h1><span class="kanji">火玉</span>&nbsp; Cube Sandbox</h1>
     <p>A networked-physics cube sandbox. Grab and throw the cubes — a netphys server on FoundationDB is
@@ -124,7 +142,7 @@
       <button data-scheme="observatory" aria-pressed="true">Observatory</button>
       <button data-scheme="blueprint">Blueprint</button>
     </div>
-  </div></div>
+  </div></details>
   <div class="stat" id="stat"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/babylonjs@7.54.3/babylon.js"></script>
