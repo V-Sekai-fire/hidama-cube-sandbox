@@ -71,6 +71,14 @@
   .btn:hover:not(:disabled) { background: var(--color-button-hover); }
   .btn:disabled { opacity: .45; cursor: default; }
   .btn.ghost { background: transparent; color: var(--color-ink); border: var(--border-width) solid var(--color-rule); }
+  /* Enter VR sits on the default screen, not in the closed panel; it shows only once a headset is found. */
+  .xr-entry {
+    position: fixed; z-index: 10; min-width: 44px; min-height: 44px; justify-content: center;
+    right: max(var(--space-page-compact), env(safe-area-inset-right, 0px));
+    bottom: max(var(--space-page-compact), env(safe-area-inset-bottom, 0px));
+    box-shadow: var(--shadow-card); touch-action: manipulation;
+  }
+  .xr-entry[hidden] { display: none; }
   .schemes { margin-top: var(--space-gap); display: flex; gap: 6px; }
   .schemes button {
     flex: 1; font-family: var(--font-family-mono); font-size: var(--font-size-hint);
@@ -134,7 +142,6 @@
       server is unreachable, the scene freezes and says so.</p>
     <p id="xrmsg">Checking for a VR headset…</p>
     <div class="row">
-      <button class="btn" id="enterxr" disabled>Enter VR</button>
       <button class="btn ghost" id="recenter">Recenter view</button>
       <button class="btn ghost" id="reset">Reset positions</button>
     </div>
@@ -144,6 +151,7 @@
       <button data-scheme="blueprint">Blueprint</button>
     </div>
   </div></details>
+  <button class="btn xr-entry" id="enterxr" hidden>Enter VR</button>
   <div class="stat" id="stat"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/babylonjs@7.54.3/babylon.js"></script>
@@ -539,13 +547,12 @@
   (async () => {
     if (!(navigator.xr && await navigator.xr.isSessionSupported?.("immersive-vr"))) {
       xrmsg.textContent = "Drag the cubes with your mouse — or open this on a VR headset to play in VR.";
-      enterBtn.style.display = "none";
       return;
     }
     xrmsg.textContent = "VR ready. Press Enter VR, then squeeze a controller near a cube to grab — release to throw.";
-    enterBtn.disabled = false;
     const xr = await scene.createDefaultXRExperienceAsync({ floorMeshes: [ground], disableDefaultUI: true });
     enterBtn.onclick = () => xr.baseExperience.enterXRAsync("immersive-vr", "local-floor");
+    enterBtn.hidden = false;
 
     const lastPos = new Map();
     xr.input.onControllerAddedObservable.add((ctrl) => {
