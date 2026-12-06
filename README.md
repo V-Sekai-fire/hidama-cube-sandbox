@@ -1,6 +1,6 @@
 # Cube Sandbox — hidama
 
-A networked-physics cube sandbox (Babylon.js + WebXR) over the hidama authoritative store. Grab and
+A networked-physics cube sandbox over the hidama authoritative store. Grab and
 throw the cubes; in the full build, ownership/authority ricochets on contact and is arbitrated inside a
 strict-serializable commit — the store is the referee, so every client converges on one authoritative state.
 
@@ -13,5 +13,3 @@ over WebTransport.
 - **Design system**: [V-Sekai-fire/contract-design-chibifire](https://github.com/V-Sekai-fire/contract-design-chibifire)
   (DTCG, OKLab) — three schemes on one token set: Paper-and-ink, Observatory (default here), Blueprint.
   `tokens.css` is bundled verbatim; switch schemes from the panel.
-
-Spike RFD66606-5014 (netphys authority in REBAC).
