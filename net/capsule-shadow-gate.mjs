@@ -438,7 +438,7 @@ test("the sun shines straight down, so a held cube's shadow marks where it will 
 	const lighting = capsuleShadowLighting(pageSun(), 1.05, 0.9), toward = lighting.direct.slice(0, 3);
 	for (const height of [0.5, 1, 2]) {
 		const held = sphere([0, height, 0], 0.1);
-		close(await direct([0, 0, 0], toward, lighting.direct[3], held), 1, `straight under a cube ${height} m up`);
+		close(await direct([0, 0, 0], toward, lighting.direct[3], held), coveredOnAxis(lighting.direct[3], Math.asin(0.1 / height)), `straight under a cube ${height} m up`, 0.01);
 		assert.equal(await direct([0.3, 0, 0], toward, lighting.direct[3], held), 0, `0.3 m to the side of a cube ${height} m up`);
 	}
 });
