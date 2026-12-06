@@ -1,4 +1,5 @@
 // Gates for the page's control panel: it starts hidden, and one touch-sized control shows and hides it.
+// Enter VR is not in the panel: it sits on the default screen, so a headset user needs no extra tap.
 // Run: node net/panel-gate.mjs
 
 import assert from "node:assert/strict";
@@ -31,7 +32,18 @@ test("the toggle is touch-sized and named, and the controls stay inside the pane
 	assert.ok(touchSized(ruleOf(page, ".hud > summary")), "the summary is not at least 44 by 44 CSS px");
 	assert.ok(!touchSized("min-height: 30px; min-width: 30px;"), "planted control: a 30 px toggle passed");
 	assert.match(panel.summary, /aria-label="[^"]+"/, "the toggle has no accessible name");
-	for (const id of ["enterxr", "recenter", "reset", "xrmsg"]) assert.match(panel.body, new RegExp(`id="${id}"`), `#${id} left the panel`);
+	for (const id of ["recenter", "reset", "xrmsg"]) assert.match(panel.body, new RegExp(`id="${id}"`), `#${id} left the panel`);
+});
+
+const enterVrInPanel = (page) => /id="enterxr"/.test(panelOf(page)?.body ?? "");
+
+test("Enter VR is on the default screen: outside the panel, a touch-sized button", () => {
+	const page = pageSource();
+	assert.ok(!enterVrInPanel(page), "Enter VR is inside the closed panel");
+	assert.match(page, /<button class="btn xr-entry" id="enterxr"/, "Enter VR is not an .xr-entry button");
+	assert.ok(touchSized(ruleOf(page, ".xr-entry")), "Enter VR is not at least 44 by 44 CSS px");
+	const planted = pageSource().replace(/(<div class="row">)/, '$1<button class="btn" id="enterxr">Enter VR</button>');
+	assert.ok(enterVrInPanel(planted), "planted control: Enter VR inside the panel went unseen");
 });
 
 await run();
