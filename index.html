@@ -269,7 +269,9 @@
   // ── the authority link (no fallback) ────────────────────────────────────────────────────────────
   const PLAYER = (Math.random() * 0xffffff) >>> 0; // this tab's 24-bit id, fits classOwner.owner
   // Authoritative STATE packets keyed by (island zone, gid), when each arrived, and how each cube is drawn.
-  const feedView = new FeedView({ tickMs: DT * 1000, deltaFailTicks: CONFIG.deltaFailTicks });
+  // The world guest's cubes are boxes of half-size 0.1 m (its MJCF); the page draws none below the floor.
+  const CUBE_CONTACT_HALF_EXTENT_UM = 100000;
+  const feedView = new FeedView({ tickMs: DT * 1000, deltaFailTicks: CONFIG.deltaFailTicks, contactHalfExtentUm: CUBE_CONTACT_HALF_EXTENT_UM });
   // Per island, from its node's heartbeats: has the node gone quiet. A lower epoch means the island's ticks
   // started again, so the feed forgets them.
   const authorityGaps = new AuthorityGaps({ onEpochWentDown: (zone) => feedView.forgetTicks(zone) });
