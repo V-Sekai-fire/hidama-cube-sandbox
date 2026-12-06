@@ -34,7 +34,7 @@ test("a page without the empty server meta is refused", async () => {
 test("both publishes use the shared script and no copy of it", () => {
 	for (const workflow of ["pages.yml", "itch.yml"]) {
 		const text = read(`../.github/workflows/${workflow}`);
-		assert.match(text, /node net\/inject-server-host\.mjs index\.html/, `${workflow} must call the shared script`);
+		assert.match(text, /node net\/inject-server-host\.mjs \S*index\.html/, `${workflow} must call the shared script`);
 		assert.doesNotMatch(text, /sed -i .*hidama-server/, `${workflow} must not copy the injection`);
 	}
 });
