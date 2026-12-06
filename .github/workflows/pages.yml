@@ -16,18 +16,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
-      # The page source holds no server address. A page without one must never reach production, so an
-      # empty or malformed variable stops the publish here.
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      # The page source holds no server address. A page without one must never reach production, so an
+      # empty or malformed variable stops the publish here.
       - name: Inject the server address into the page
         env:
           SERVER_HOST: ${{ vars.CUBE_SANDBOX_SERVER_HOST }}
@@ -36,5 +33,14 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: .
+  # A separate job: deploy-pages can miss an artifact uploaded earlier in the same job
+  # (actions/deploy-pages#451).
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v5
