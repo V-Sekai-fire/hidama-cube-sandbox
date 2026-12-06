@@ -36,13 +36,12 @@ jobs:
           [ "$status" -eq 0 ] || exit 1
 
   # The Godot cube sandbox (godot/), tested headless on the double-precision editor of the pinned engine
-  # release: the decoder against the wire's golden vectors, the configuration, the scene draws the cubes.
+  # release: the decoder against the wire's golden vectors, the configuration, the scene draws the cubes,
+  # and the Windows export holds the cube sandbox and the host.
   godot-tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      ENGINE_RELEASE: v0.0.0-20261113200510-2bb0aa62247c
-      GODOT_BIN: godot.linuxbsd.editor.double.x86_64
       # contract-entity-packet holds the wire's golden vectors; the test reads them, never a copy.
       GOLDEN_COMMIT: 7fa164b66cc9d3f4d74eae7554e50069a57a02f2
     steps:
@@ -60,3 +59,11 @@ jobs:
         run: '"$GODOT" --headless --path godot --import'
       - name: Decoder, configuration, and the scene draws sixteen cubes
         run: timeout 600 "$GODOT" --headless --path godot --script res://tests/cube_sandbox/cube_sandbox_test.gd -- --golden="$RUNNER_TEMP/golden"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      # The export itch.io publishes, with a stand-in host: it must hold the cube sandbox and the host.
+      - name: The Windows export
+        env:
+          SERVER_HOST: zone.example.org
+        run: bash .github/scripts/godot-windows-export.sh "$RUNNER_TEMP/windows"

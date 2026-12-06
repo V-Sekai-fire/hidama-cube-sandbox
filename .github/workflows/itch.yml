@@ -35,6 +35,12 @@ jobs:
           git archive HEAD | tar -x -C "$RUNNER_TEMP/bundle"
           rm -rf "$RUNNER_TEMP/bundle/.github"
           node net/inject-server-host.mjs "$RUNNER_TEMP/bundle/index.html"
+      - name: The double-precision editor of the engine release
+        run: bash .github/scripts/godot-editor.sh
+      - name: Export the Godot cube sandbox for Windows
+        env:
+          SERVER_HOST: ${{ vars.CUBE_SANDBOX_SERVER_HOST }}
+        run: bash .github/scripts/godot-windows-export.sh "$RUNNER_TEMP/windows"
       - name: Fetch the pinned butler
         run: |
           curl -fsSL -o "$RUNNER_TEMP/butler.zip" https://broth.itch.zone/butler/linux-amd64/15.32.0/archive/default
@@ -50,4 +56,6 @@ jobs:
             echo "::error::Set the secret BUTLER_API_KEY (an itch.io API key that can push to ifiregames/hidama)."
             exit 1
           fi
-          "$RUNNER_TEMP/butler/butler" push "$RUNNER_TEMP/bundle" ifiregames/hidama:html --userversion "$(git rev-parse --short HEAD)"
+          version=$(git rev-parse --short HEAD)
+          "$RUNNER_TEMP/butler/butler" push "$RUNNER_TEMP/bundle" ifiregames/hidama:html --userversion "$version"
+          "$RUNNER_TEMP/butler/butler" push "$RUNNER_TEMP/windows" ifiregames/hidama:windows --userversion "$version"
