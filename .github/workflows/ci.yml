@@ -59,11 +59,14 @@ jobs:
         run: '"$GODOT" --headless --path godot --import'
       - name: Decoder, configuration, and the scene draws sixteen cubes
         run: timeout 600 "$GODOT" --headless --path godot --script res://tests/cube_sandbox/cube_sandbox_test.gd -- --golden="$RUNNER_TEMP/golden"
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      # The export itch.io publishes, with a stand-in host: it must hold the cube sandbox and the host.
+
+  # The export itch.io publishes, built by flake.nix with a stand-in host: the engine release's Windows
+  # editor runs under Proton inside the Nix build, and the pack must hold the cube sandbox and the host.
+  windows-export:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: DeterminateSystems/determinate-nix-action@d807decd753207f0fad037e6bef17ded35c92b04 # v3.24.5
       - name: The Windows export
-        env:
-          SERVER_HOST: zone.example.org
-        run: bash .github/scripts/godot-windows-export.sh "$RUNNER_TEMP/windows"
+        run: nix build -L '.#checks.x86_64-linux.windows-export'

@@ -35,12 +35,14 @@ jobs:
           git archive HEAD | tar -x -C "$RUNNER_TEMP/bundle"
           rm -rf "$RUNNER_TEMP/bundle/.github"
           node net/inject-server-host.mjs "$RUNNER_TEMP/bundle/index.html"
-      - name: The double-precision editor of the engine release
-        run: bash .github/scripts/godot-editor.sh
+      - uses: DeterminateSystems/determinate-nix-action@d807decd753207f0fad037e6bef17ded35c92b04 # v3.24.5
+      # flake.nix exports it: the engine release's Windows editor under Proton, inside the Nix build.
       - name: Export the Godot cube sandbox for Windows
         env:
           SERVER_HOST: ${{ vars.CUBE_SANDBOX_SERVER_HOST }}
-        run: bash .github/scripts/godot-windows-export.sh "$RUNNER_TEMP/windows"
+        run: |
+          nix build --impure -L '.#windows'
+          cp -rL result "$RUNNER_TEMP/windows"
       - name: Fetch the pinned butler
         run: |
           curl -fsSL -o "$RUNNER_TEMP/butler.zip" https://broth.itch.zone/butler/linux-amd64/15.32.0/archive/default

@@ -1,2 +1,6 @@
 # The Godot project is not part of the page: the itch.io html bundle (git archive) leaves it out.
 /godot export-ignore
+# Nor is the flake that exports it for Windows.
+/flake.nix export-ignore
+/flake.lock export-ignore
+/nix export-ignore
