@@ -164,7 +164,6 @@
   // fallback: when the authority is unreachable or fails, the scene freezes, greys, and shows a loud
   // error banner, so a dead connection can never look like a working world.
   import { V_MAX_UM_PER_TICK, Op, outcomeName } from "./net/entity-packet.mjs";
-  import { startFavicon } from "./net/favicon.mjs";
   import { CONFIG, SERVER_MISSING_MESSAGE } from "./net/config.mjs";
   import { NetphysClient, Status } from "./net/transport.mjs";
   import { AuthorityGaps } from "./net/authority-gaps.mjs";
@@ -179,7 +178,6 @@
   import { registerWebMcpTools } from "./net/webmcp.mjs";
   import { holderMarks, holderOf, playerHex } from "./net/holder-mark.mjs";
   import { jumpFloodOutlineRenderer } from "./net/jump-flood-outline.mjs";
-  startFavicon();
 
   const GRAB_RANGE = 0.28, CUBE = 0.18;
   const DT = 1 / 64; // 64 Hz, matching the hidama authoritative tick
