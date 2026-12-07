@@ -1,4 +1,4 @@
-// Proximity ownership by Morton proximity (the mirror of netphysd NetphysProximity.h): an island goes to the present player whose hand point shares the
+// Proximity ownership by Morton proximity (the mirror of netphysd NetphysProximity.h, oracle Hidama/Proximity.lean): an island goes to the present player whose hand point shares the
 // longest Morton prefix with the island's centre. The shared prefix of two points is the depth of the smallest
 // octree cell holding both: per axis, the leading zeros of (a xor b) on the offset Int64 micrometres; the Morton
 // interleave makes the shared prefix the least of the three. Integers only, so every side picks the same owner.

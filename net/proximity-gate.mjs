@@ -3,15 +3,15 @@
 import { suite } from "./check.mjs";
 import { sharedLevel, pickOwner, RADIUS_LEVEL, HYSTERESIS_LEVELS } from "./proximity.mjs";
 
-// FNV-1a of the picks over the seeded vectors; netphysd's proximity_differential asserts the same value.
-const PROXIMITY_VECTOR_HASH = 1688783864277068402n;
+// expectedVectorHash of hidama-netphysd Hidama/Proximity.lean (the oracle); netphysd asserts it too.
+const PROXIMITY_VECTOR_HASH = 11717513244170473300n;
 const M64 = (1n << 64n) - 1n;
 // The shared vector stream: a 64-bit LCG (Knuth MMIX constants), as in proximity_differential.cpp.
 function runVectors(radiusLevel, hysteresisLevels) {
 	let state = 1n;
 	const next = () => ((state = (state * 6364136223846793005n + 1442695040888963407n) & M64) >> 16n);
 	const spread = (range) => (next() % range) - range / 2n;
-	let hash = 1469598103934665603n;
+	let hash = 14695981039346656037n;
 	for (let v = 0; v < 4096; v++) {
 		const island = [spread(16000000n), spread(4000000n), spread(16000000n)];
 		const count = Number(next() % 5n), players = [];
