@@ -29,7 +29,7 @@ jobs:
         run: |
           export SCENE_LIBRARY_SCRIPT="$RUNNER_TEMP/babylon.js"
           status=0
-          for suite in selftest loopback hazards webmcp-gate space-view hold-gate send-queue-gate discovery-gate divergence-gate pointer-velocity-gate rotation-gate datagram-gate bad-internet-gate heartbeat-gate correction-gate probe-gate tick-gate prop-payload-gate capsule-shadow-gate holder-mark-gate panel-gate outline-gate landing-gate favicon-gate publish-gate actions-gate engine-gate proximity-gate; do
+          for suite in check-gate selftest loopback hazards webmcp-gate space-view hold-gate send-queue-gate discovery-gate divergence-gate pointer-velocity-gate rotation-gate datagram-gate bad-internet-gate heartbeat-gate correction-gate probe-gate tick-gate prop-payload-gate capsule-shadow-gate holder-mark-gate panel-gate outline-gate landing-gate favicon-gate publish-gate actions-gate engine-gate proximity-gate; do
             echo "== net/$suite.mjs"
             node net/$suite.mjs || status=1
           done
