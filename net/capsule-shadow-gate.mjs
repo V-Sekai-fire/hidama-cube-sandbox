@@ -399,15 +399,18 @@ test("in immersive VR each eye draws its own target, and its receivers read that
 	assert.equal(eyes.length, 2, "two eyes");
 	const targets = eyes.map((eye) => shadows.targetOf(eye));
 	assert.ok(targets[0] && targets[1] && targets[0] !== targets[1], "each eye has a target of its own");
-	assert.equal(shadows.targetOf(headset), null, "the camera with eyes draws nothing itself");
-	assert.equal(shadows.targetOf(pageCamera), null, "the page's camera did not draw");
+	// Scene objects are compared by identity: a failed assert.equal on two of them diffs the whole scene
+	// graph into its message, and never returns.
+	assert.ok(shadows.targetOf(headset) === null, "the camera with eyes draws nothing itself");
+	assert.ok(shadows.targetOf(pageCamera) === null, "the page's camera did not draw");
 	eyes.forEach((eye, index) => {
 		const target = targets[index], name = eye.isLeftCamera ? "left" : "right";
-		assert.equal(target.activeCamera, eye, `the ${name} target draws from the ${name} eye`);
+		assert.ok(target.activeCamera === eye, `the ${name} target draws from the ${name} eye`);
 		assert.ok(eye.customRenderTargets.includes(target), `the ${name} eye draws its target`);
 		assert.deepEqual([target.getRenderWidth(), target.getRenderHeight()], [1600 / 2 / 2, 900 / 2], `the ${name} target is a quarter of the ${name} eye's pixels`);
 		assert.ok(read.has(eye), `the ${name} eye's receivers use the capsule shadow plugin`);
-		assert.deepEqual([...read.get(eye)], [target], `the ${name} eye's receivers read the ${name} target only`);
+		const targetsRead = [...read.get(eye)];
+		assert.ok(targetsRead.length === 1 && targetsRead[0] === target, `the ${name} eye's receivers read the ${name} target only`);
 	});
 	assert.ok(!read.has(headset), "nothing draws for the camera with eyes");
 	// The tiles use each eye's own frustum: the edges of the projections the session gave.
@@ -428,7 +431,7 @@ test("in immersive VR each eye draws its own target, and its receivers read that
 	for (let frame = 0; frame < 2; frame++) { session.onXRFrameObservable.notifyObservers({}); scene.render(); await new Promise((resolve) => setTimeout(resolve, 20)); }
 	for (const [eye, order] of drawn) {
 		assert.ok(order.length > 1, `the ${eye.name} target drew after the held cube moved`);
-		assert.equal(order.at(-1), ground, `the ${eye.name} target draws the ground last`);
+		assert.ok(order.at(-1) === ground, `the ${eye.name} target draws the ground last`);
 	}
 	engine.dispose();
 });
