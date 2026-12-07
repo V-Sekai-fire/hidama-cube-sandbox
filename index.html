@@ -635,6 +635,25 @@
     release: (index) => release(cubeAt(index)),
     reset: resetWorld,
   });
+
+  // ?sim=wasm: the cube engine runs in the page at 64 Hz beside the feed, which still draws every cube; it reports
+  // its cost and whether the page is cross-origin isolated (threads), the first step to players simulating.
+  if (CONFIG.sim === "wasm") {
+    import("./net/local-engine.mjs").then(async ({ startEngine, ENGINE_SOURCE_COMMIT }) => {
+      const engine = await startEngine();
+      const stats = { source: ENGINE_SOURCE_COMMIT, isolated: globalThis.crossOriginIsolated === true, ticks: 0, msMean: 0, msWorst: 0 };
+      globalThis.cubeEngineStats = stats;
+      setInterval(() => {
+        const t0 = performance.now();
+        engine.tick();
+        const ms = performance.now() - t0;
+        stats.ticks++;
+        stats.msMean += (ms - stats.msMean) / stats.ticks;
+        stats.msWorst = Math.max(stats.msWorst, ms);
+        if (stats.ticks % 320 === 0) console.log("cube engine", JSON.stringify(stats));
+      }, 1000 / 64);
+    }).catch((error) => console.error("cube engine failed:", error));
+  }
   </script>
 </body>
 </html>
