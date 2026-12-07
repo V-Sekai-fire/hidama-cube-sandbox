@@ -30,6 +30,8 @@ export function configFrom(search, serverHost = "") {
 		route: (params.get("route") ?? "1") !== "0",
 		// δ_fail of the ghost bound a correction is held to, until the lab measures its own.
 		deltaFailTicks: positiveWholeNumberOr(params.get("delta_fail_ticks"), DEFAULT_DELTA_FAIL_TICKS),
+		// ?sim=wasm runs the cube engine in the page (net/local-engine.mjs); for now it only runs and reports.
+		sim: params.get("sim") ?? "",
 	});
 }
 
