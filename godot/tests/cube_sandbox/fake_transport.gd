@@ -10,6 +10,8 @@ var connected_url := ""
 var connected_certificate_hashes := PackedStringArray()
 var pending_datagrams: Array[PackedByteArray] = []
 var sent_datagrams: Array[PackedByteArray] = []
+## While set, a session is refused, as an unreachable server refuses it.
+var refuse := false
 
 
 func is_supported() -> bool:
@@ -19,6 +21,9 @@ func is_supported() -> bool:
 func connect_to_url(p_url: String, p_certificate_hashes: PackedStringArray) -> Error:
 	connected_url = p_url
 	connected_certificate_hashes = p_certificate_hashes
+	if refuse:
+		status = Status.DOWN
+		return ERR_CANT_CONNECT
 	status = Status.UP
 	return OK
 

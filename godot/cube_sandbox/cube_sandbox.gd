@@ -11,12 +11,12 @@ const Transport := preload("cube_sandbox_transport.gd")
 const CubeFeed := preload("cube_feed.gd")
 const CubeHold := preload("cube_hold.gd")
 const Discovery := preload("cube_sandbox_discovery.gd")
+const Schemes := preload("cube_sandbox_schemes.gd")
 
 const CUBE_SIZE_METRES := 0.18
 const RECONNECT_INTERVAL_SECONDS := 0.5
 ## A hung discovery endpoint must not hold the connect on "connecting" for ever.
 const DISCOVERY_TIMEOUT_SECONDS := 2.5
-const CUBE_HUES := 12
 ## The page's opening view and light, in the canonical frame (the page's Babylon values with Z negated).
 const CAMERA_POSITION := Vector3(1.03, 3.01, 3.84)
 const CAMERA_TARGET := Vector3(0, 0.9, 0)
@@ -47,13 +47,22 @@ var _cubes := {}
 var _cube_mesh := BoxMesh.new()
 
 @onready var _cube_parent: Node3D = $Cubes
-@onready var _status: Label = $Interface/Status
+@onready var _hud: Control = $Interface/Hud
+var scheme: String = Schemes.DEFAULT
+var _attempt := 0
+var _stats_seconds := 0.0
+var _last_outcome := ""
+var _was_up := false
 
 
 func _ready() -> void:
 	_cube_mesh.size = Vector3.ONE * CUBE_SIZE_METRES
 	$Camera.look_at_from_position(CAMERA_POSITION, CAMERA_TARGET)
 	$Sun.look_at_from_position(Vector3.ZERO, SUN_DIRECTION)
+	_hud.recenter_pressed.connect(recenter)
+	_hud.reset_pressed.connect(reset_positions)
+	_hud.scheme_chosen.connect(apply_scheme)
+	apply_scheme(scheme)
 	if not autostart:
 		return
 	configuration = Config.from_page()
@@ -83,9 +92,21 @@ func cube_nodes() -> Dictionary:
 
 
 func _show(p_text: String) -> void:
-	_status.text = p_text
 	if not p_text.is_empty():
 		print("cube sandbox: ", p_text)
+	match p_text:
+		"":
+			_hud.set_banner("", "")
+		"Asking discovery for the certificate…", "Connecting…":
+			if _attempt <= 1:
+				_hud.set_banner("connecting", "Connecting to the netphys server…")
+		"Reconnecting…":
+			_hud.set_banner("error", ("Server unreachable — the world lives on the netphys server, so the scene is frozen "
+					+ "until it reconnects. Reconnecting… (attempt %d)") % _attempt)
+		"This build has no WebTransport.":
+			_hud.set_banner("error", "This build has no WebTransport, which the cube sandbox needs to reach the netphys server.")
+		_:
+			_hud.set_banner("error", p_text)
 
 
 # A manual ?cert= pin wins; otherwise the leaf hash is fetched every attempt, since a redeploy rotates it.
@@ -129,6 +150,7 @@ func _wait_and_retry() -> void:
 	transport.close()
 	_phase = Phase.WAITING
 	_retry_seconds = RECONNECT_INTERVAL_SECONDS * (1.0 + randf() * 0.25)
+	_attempt += 1
 	_show("Reconnecting…")
 
 
@@ -147,6 +169,7 @@ func _process(p_delta: float) -> void:
 					_open_session(PackedStringArray())
 	_retry_releases(p_delta)
 	_draw_cubes()
+	_update_interface(p_delta)
 
 
 func _unhandled_input(p_event: InputEvent) -> void:
@@ -207,6 +230,7 @@ func _release() -> void:
 func _receive_reply(p_reply: Dictionary) -> void:
 	if p_reply.is_empty():
 		return
+	_last_outcome = "gid %d %s" % [p_reply.gid, "committed" if p_reply.outcome == CubeHold.OUTCOME_COMMITTED else "refused"]
 	if held != null and p_reply.gid == held.gid and _releasing.get(p_reply.gid) == null:
 		if p_reply.outcome == CubeHold.OUTCOME_COMMITTED:
 			held.committed = true
@@ -254,8 +278,11 @@ func _poll_session() -> void:
 		Transport.Status.UP:
 			if _phase != Phase.UP:
 				_phase = Phase.UP
+				_attempt = 0
+				_was_up = true
 				feed.forget_ticks()
 				_show("")
+				_paint_cubes()
 			for datagram in transport.take_datagrams():
 				if datagram.size() == EntityPacket.REPLY_SIZE:
 					_receive_reply(CubeHold.reply(datagram))
@@ -285,8 +312,112 @@ func _new_cube(p_cube: Dictionary) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
 	node.name = "Cube_%d_%d" % [p_cube.zone, p_cube.gid]
 	node.mesh = _cube_mesh
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color.from_hsv(float((p_cube.gid - 1) % CUBE_HUES) / CUBE_HUES, 0.6, 0.9)
-	node.material_override = material
+	node.material_override = StandardMaterial3D.new()
+	node.set_meta("zone", p_cube.zone)
+	node.set_meta("gid", p_cube.gid)
 	_cube_parent.add_child(node)
+	_paint_cubes()
 	return node
+
+
+## The page's applyScheme: the scheme's paper behind, its second paper on the ground, and each island its
+## own cube colours. While the authority is gone the cubes grey out, so a dead link never looks live.
+func apply_scheme(p_scheme: String) -> void:
+	scheme = p_scheme
+	var c: Dictionary = Schemes.SCHEMES[scheme]
+	var environment: Environment = $Environment.environment
+	environment.background_color = c.paper
+	var ground: StandardMaterial3D = $Ground.get_surface_override_material(0)
+	ground.albedo_color = c.paper_2
+	_hud.set_scheme(scheme)
+	_paint_cubes()
+
+
+func _paint_cubes() -> void:
+	var c: Dictionary = Schemes.SCHEMES[scheme]
+	var zones := _zones_drawn()
+	var frozen := _phase != Phase.UP and _was_up
+	for cube_key: String in _cubes:
+		var node: MeshInstance3D = _cubes[cube_key]
+		var material: StandardMaterial3D = node.material_override
+		var hue: int = int(node.get_meta("gid")) - 1 + 5 * zones.find(int(node.get_meta("zone")))
+		var base: Color = Schemes.CUBE_COLORS[posmod(hue, Schemes.CUBE_COLORS.size())]
+		material.emission_enabled = true
+		if frozen:
+			var grey := Color(0.25, 0.26, 0.28)
+			material.albedo_color = Color(grey, 0.55)
+			material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			material.emission = grey * 0.1
+		else:
+			material.albedo_color = base
+			material.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+			material.emission = c.good * 0.5 if _holder_of(cube_key) != 0 else base * 0.14
+
+
+func _zones_drawn() -> Array[int]:
+	var zones: Array[int] = []
+	for cube_key: String in _cubes:
+		var zone := int((_cubes[cube_key] as Node).get_meta("zone"))
+		if not zones.has(zone):
+			zones.append(zone)
+	zones.sort()
+	return zones
+
+
+## Who holds a cube: this player while it holds it here, else the feed's owner (0 for nobody, and 0 when the
+## feed still names this player for a cube it let go of), as net/holder-mark.mjs holderOf.
+func _holder_of(p_cube_key: String) -> int:
+	if held != null and p_cube_key == "%d:%d" % [held.zone, held.gid]:
+		return player
+	var owner: int = feed.cubes.get(p_cube_key, {}).get("owner", 0)
+	return 0 if owner == player else owner
+
+
+## The camera back where the page starts it.
+func recenter() -> void:
+	$Camera.look_at_from_position(CAMERA_POSITION, CAMERA_TARGET)
+
+
+## RESET to every island drawn (or the configured one): the authority puts its cubes back.
+func reset_positions() -> bool:
+	if _phase != Phase.UP:
+		return false
+	var zones := _zones_drawn()
+	if zones.is_empty():
+		zones = [int(configuration.get("zone", 7777))]
+	for zone in zones:
+		transport.send_datagram(CubeHold.request(CubeHold.OP_RESET, zone, 0, player))
+	return true
+
+
+func _update_interface(p_delta: float) -> void:
+	var camera: Camera3D = $Camera
+	var tags := {}
+	var frozen := _phase != Phase.UP and _was_up
+	var holds := 0
+	for cube_key: String in _cubes:
+		var holder := _holder_of(cube_key)
+		if holder == 0:
+			continue
+		holds += 1
+		var top: Vector3 = (_cubes[cube_key] as Node3D).global_position + Vector3.UP * CUBE_SIZE_METRES
+		if frozen or camera.is_position_behind(top):
+			continue
+		tags[cube_key] = {label = "you" if holder == player else "%x" % holder, holder = holder,
+				screen = camera.unproject_position(top)}
+	_hud.set_holder_tags(tags)
+	_stats_seconds -= p_delta
+	if _stats_seconds > 0.0:
+		return
+	_stats_seconds = 0.25
+	_paint_cubes()
+	var mode: String
+	if String(configuration.get("url", "")).is_empty():
+		mode = "<b>no server</b> · frozen"
+	elif _phase == Phase.UP:
+		mode = "authority <b>online</b> · you %x%s" % [player, (" · " + _last_outcome) if not _last_outcome.is_empty() else ""]
+	elif _phase == Phase.WAITING:
+		mode = "reconnecting… · attempt %d" % _attempt
+	else:
+		mode = "connecting to authority…"
+	_hud.set_stats(_zones_drawn().size(), _cubes.size(), holds, Engine.get_frames_per_second(), mode)
