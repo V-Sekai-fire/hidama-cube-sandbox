@@ -240,11 +240,16 @@ func _check_scene_holds_a_cube(p_packet: Script, p_scene: PackedScene) -> void:
 	var sandbox := p_scene.instantiate()
 	sandbox.set("autostart", false)
 	var transport := FakeTransport.new()
-	# The page's size in the itch.io frame. The headless root window is 64 px whatever is asked, so the
-	# scene runs in a viewport of its own.
-	var viewport := SubViewport.new()
-	viewport.size = HOLD_VIEWPORT_SIZE
-	root.add_child(viewport)
+	# The page's size in the itch.io frame. A real window is sized to it and shows the run; the headless
+	# root window is 64 px whatever is asked, so there the scene runs in a viewport of its own.
+	var viewport: Node = root
+	if DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_size(HOLD_VIEWPORT_SIZE)
+		await process_frame
+	if Vector2i(root.get_visible_rect().size) != HOLD_VIEWPORT_SIZE:
+		viewport = SubViewport.new()
+		viewport.size = HOLD_VIEWPORT_SIZE
+		root.add_child(viewport)
 	viewport.add_child(sandbox)
 	sandbox.call("start_with_transport", transport, "https://lab.test/zone", PackedStringArray())
 	for gid in range(1, CUBE_COUNT + 1):
@@ -256,6 +261,7 @@ func _check_scene_holds_a_cube(p_packet: Script, p_scene: PackedScene) -> void:
 	var screen := camera.unproject_position(cube_position)
 	var player: int = sandbox.get("player")
 	var sent_before := transport.sent_datagrams.size()
+	await _watch()
 	_mouse(sandbox, screen, true)
 	await process_frame
 	var grab := _sent_after(transport, sent_before)
@@ -282,6 +288,7 @@ func _check_scene_holds_a_cube(p_packet: Script, p_scene: PackedScene) -> void:
 	var fixed_plane_hand: Variant = Plane(Vector3.UP, 1.2).intersects_ray(origin, direction)
 	_expect(fixed_plane_hand == null or ((fixed_plane_hand as Vector3) - cube_position).length() > 1e-6, "hold: planted control, the fixed plane fails the 1 µm check")
 	# One pixel up lifts the cube by about a pixel's width at the cube, never toward the horizon.
+	await _watch()
 	_motion(sandbox, screen + Vector2(0, -1))
 	sent_before = transport.sent_datagrams.size()
 	await create_timer(0.05).timeout
@@ -295,6 +302,7 @@ func _check_scene_holds_a_cube(p_packet: Script, p_scene: PackedScene) -> void:
 			"hold: one pixel up lifts the cube %.3f mm, wanted up and under 1.5 pixels (%.2f mm)" % [moved.length() * 1000.0, 1.5 * pixel * 1000.0])
 	# Let go: the last pose, then RELEASE.
 	sent_before = transport.sent_datagrams.size()
+	await _watch()
 	_mouse(sandbox, screen + Vector2(0, -1), false)
 	await process_frame
 	var tail := _sent_after(transport, sent_before)
@@ -310,9 +318,16 @@ func _check_scene_holds_a_cube(p_packet: Script, p_scene: PackedScene) -> void:
 	_expect(sandbox.get("held") == null, "hold: a DENIED grab lets go")
 	_expect(_pushes(p_packet, _sent_after(transport, sent_before)).is_empty(), "hold: a DENIED grab pushes nothing")
 	_mouse(sandbox, screen, false)
-	viewport.queue_free()
+	(sandbox if viewport == root else viewport).queue_free()
 	OS.remove_logger(_logger)
 	_problems.append_array(_logger.errors)
+
+
+## --watch=SECONDS holds each step of the hold test on screen that long.
+func _watch() -> void:
+	var seconds := float(_argument("--watch=", "0"))
+	if seconds > 0.0:
+		await create_timer(seconds).timeout
 
 
 func _mouse(p_sandbox: Node, p_position: Vector2, p_pressed: bool) -> void:
