@@ -1,26 +1,16 @@
 # The cube sandbox
 
-> A networked-physics cube sandbox you enter in VR from a browser. The client is Babylon.js + WebXR;
-> the authoritative physics and the website itself live in
-> [hidama](https://github.com/V-Sekai-fire/hidama-fdb) — a strong-consistency relational-logic store
-> on FoundationDB — reached over HTTP/3. Builds on hidama's
-> [edge & transport](https://github.com/V-Sekai-fire/hidama-fdb/blob/main/docs/design/edge-transport.md)
-> design and the 100-byte `contract-entity-packet` wire format.
+> A networked-physics cube sandbox. The client is a native Godot build for Windows (Forward+ on
+> Vulkan); the authoritative physics lives in [hidama](https://github.com/V-Sekai-fire/hidama-fdb), a
+> strong-consistency relational-logic store on FoundationDB, reached over HTTP/3 WebTransport. Builds on
+> hidama's [edge & transport](https://github.com/V-Sekai-fire/hidama-fdb/blob/main/docs/design/edge-transport.md)
+> design and the 100-byte `contract-entity-packet` wire format. The Babylon.js web client was removed on
+> 2026-12-08; its history is in git.
 
 ## Decisions
 
-- **The website is in the store.** `fdbserver` speaks HTTP/3 (hidama's edge), so the static site is
-  served by the same process that owns the data — no CDN, no reverse proxy, no container filesystem.
-  The assets are FoundationDB values; the `fdbserver` GET handler reads and streams them. The store is
-  the web server.
-- **Assets are chunked, path-keyed tuples.** Each asset is stored under `("web", <path>, <chunk>)` →
-  up to 64 KB of raw bytes, because a FoundationDB value is capped at 100 KB and the Babylon runtime is
-  ~7 MB. The GET handler range-reads a path's chunks: the tuple's terminated string element makes the
-  range exact (`/index.html` never catches `/index.htmlx`), and the integer chunk index sorts ascending,
-  so read order is concatenation order. Content-type is inferred from the path extension; the value
-  carries no metadata.
 - **Authority is the store's, not the client's.** Grab, take and release are opcodes the client sends
-  over WebTransport; the owning `fdbserver` applies each in one strict-serializable guarded commit (the
+  over WebTransport; the owning netphysd applies each in one strict-serializable guarded commit (the
   FlowRV referee), so two clients contending for a cube serialize to exactly one winner and the world
   never forks. The client predicts; the commit decides.
 - **The wire is 100 integral bytes.** State rides the fixed EntityPacket — position in micrometres,
@@ -29,29 +19,13 @@
 - **Prediction is exact and shared.** Both ends compute the same displacement with integer Makima
   dead-reckoning (modified-Akima over the velocity samples), every rounding written down, so the
   client's predicted position and the committed authority agree to the micrometre.
-- **One runtime, entered in VR.** The client is a single static page: Babylon.js renders the cubes,
-  WebXR puts you in immersive-VR with controller grab/throw, and it runs on the headset's own browser —
-  no PC streaming.
-
-## The site in FoundationDB
-
-The packaging tool (`tools/pack-web-assets.py`) walks the built site and writes each file into the
-store; the GET handler serves it back. One asset, keyed by request path, split into ordered chunks:
-
-| Key | Value |
-|-----|-------|
-| `("web", "/index.html", 0)` | first ≤64 KB of `index.html` |
-| `("web", "/index.html", 1)` | next ≤64 KB (only if larger) |
-| `("web", "/net/predict.mjs", 0)` | the whole small module (one chunk) |
-
-A request for `/p` serves the ordered concatenation of the range `("web", "/p", *)`. Content-Length is
-the sum of the chunk lengths — known from the range read before the first byte, so the handler streams
-each chunk to the response as it arrives rather than buffering the whole asset. 64 KB is chosen over a
-smaller size because a range read batches regardless and 64 KB maps to one stream write; it stays under
-the 100 KB value limit, and one asset fits in one transaction (under the 10 MB limit). Writing a path
-first clears its existing `("web", path, *)` range, so re-packing is idempotent.
+- **One native build.** The client is the Godot cube sandbox for Windows (Forward+ on Vulkan). It
+  covers desktop and, through OpenXR, PCVR. The web client is gone.
 
 ## The wire
+
+The `net/*.mjs` files named below were the removed web client's ports of the spec; they are in git
+history (before 2026-12-08). The Godot client's codec is `godot/cube_sandbox/entity_packet.gd`.
 
 The EntityPacket is 100 little-endian bytes (`spec/Hidama/EntityPacket.lean`):
 
@@ -198,113 +172,25 @@ time is dropped rather than delaying the ones behind it. Requests share that que
 sent again: a dropped GRAB is let go after `REPLY_TIMEOUT_MS` and released, and a dropped RELEASE is
 sent again.
 
-## Rendering and VR
+## Rendering and input
 
-Babylon.js draws the cubes posed from the decoded state each frame. It draws every island the
-session receives, each cube at its wire position: `posUm` is absolute in the canonical frame, and the
-only change the page makes is the right-to-left-handed flip. The guest builds every island at the sim
-origin today, so in a multi-island lab the islands overlap until the guest places each island at its
-own position. WebXR (`navigator.xr`
-immersive-VR, local-floor reference space) enters VR on the headset's own browser; controller
-squeeze/trigger grab and throw map to the authority opcodes, with velocity taken from the controller
-delta. A desktop pointer-drag is the non-VR fallback. Its velocity comes from the pointer moves
-(`net/pointer-velocity.mjs`), and is zero once no move has come for `POINTER_STILL_MS` (50 ms), so a
-cube dragged, stopped and released is not thrown. The drag starts from where the pointer meets the
-drag plane, so the cube's jump onto the plane is not taken for a throw. Every grab starts at rest, so a
-hold never carries the velocity of the hold before it. The look follows the
-[contract-design-chibifire](https://github.com/V-Sekai-fire/contract-design-chibifire) tokens
-(`tokens.css`, Observatory scheme).
-
-Every drawn cube casts a capsule shadow on the ground and on the other cubes (`net/capsule-shadow.mjs`).
-The page fits a capsule to each cube: the tapered capsule of Godot PR 116707, with a top radius, a
-bottom radius and a mid height. A cube is the same at both ends, so its two radii are equal. A capsule
-with equal radii occludes as one ellipsoid, a sphere scaled along the capsule's axis. A tapered capsule
-occludes as a row of spheres whose radii follow the taper. Each occluder darkens two terms at a receiver
-point. The ambient term is the share of the cosine-weighted hemisphere that the sphere covers, a closed
-form: the cosine to the sphere times the square of the sine of its angular radius. It has no fixed
-reach. It is cut to 0 only where it is less than `AMBIENT_LEAST_OCCLUSION` (1/255, one step of an
-8-bit color), which is at most `AMBIENT_REACH_RADII` (the square root of 255, about 16) radii from the
-centre. So a held cube darkens the sky light below it at any height: at 1.2 m a cube hides about 0.7% of
-the sky, which is less than one 8-bit step of the final color. The sky shadow is never darker than
-`SKY_MINIMUM_VISIBILITY` (0.25). The direct term is the share of a cone toward the sun that the sphere covers. The cone's
-half-angle is half the sun's source angle (`SUN_SOURCE_ANGLE_DEGREES`, 8), so the penumbra widens as the
-gap from caster to receiver grows. That share comes from a table, `net/cone-occlusion-table.mjs`, which
-`net/cone-occlusion-table-generator.mjs` writes with a fixed quadrature, one slice per cone angle. An
-ellipsoid is tested in the space where it is a sphere: the cone's direction is squashed with it, and
-its angle is kept. The visibilities of the occluders multiply.
-
-The terms are drawn into a target with a quarter of the screen's pixels, half as wide and half as
-high, and the materials of the ground and the cubes read it back with a plain bilinear upscale. The
-target is cut into tiles of 8 pixels, and each tile has two lists, one for the ground and one for the
-cubes. The ground list holds the occluders whose regions on the ground meet the box around the tile's
-ground. The cube list holds the occluders that can darken a cube face that the camera sees in the tile:
-the sky shadow is bounded on each flat face by the occluder's height over it, as on the ground. A pixel
-evaluates only its own list. The target draws the ground last, so the depth test leaves it unshaded
-under a cube. The target draws again only when the view, the light or an occluder changes. Up to 32
-occluders are drawn, the nearest to the camera (`OCCLUDER_CAP`). A cube never shadows itself.
-Each camera that draws the scene has its own target, tiles and occluders: the page's camera, and in
-immersive VR each eye, with the eye's own off-centre projection. A camera with eyes draws nothing
-itself. There is no shadow mesh to pick or to cast a shadow.
-
-Every held cube shows who holds it: an outline of the cube and a tag above it, both in the holder's
-color. The tag says "you" for this page's player, and for any other player the hex id that the
-status line shows. The color is the house's `--measure-*` token at place `id mod 9`, in hue order. It
-depends on the id alone, and these tokens have one value in every scheme, so every page shows a
-player in the same color. Two players can share a color, so the word tells them apart. The holder
-colors reach 3:1 on the tag's card in all three schemes, but not 4.5:1, so the word is ink on the
-card and the color is the ring and the dot. They are lightness 0.62, and at least 0.08 in OKLab from
-the cube bodies' part-mask colors. The page marks its own hold from the hand, because the feed names
-a grab only after it commits and still names the page until its RELEASE commits. It marks every
-other cube from the holder that its newest frame names, so a mark goes when the frames return to
-owner 0: after a RELEASE, or when netphysd releases a hold that lapsed. A frozen scene shows no
-marks. The tags are HTML over the canvas and take no pointer events, so the mouse still grabs
-through Babylon's pick. Inside an immersive VR session only the outline shows. `get_space` gives
-each cube's `holderId` beside `heldBy`.
+The Godot client (`godot/cube_sandbox/`) draws every island the session receives, each cube at its
+wire position: `posUm` is absolute in the canonical frame. It renders with Forward+ on Vulkan, on one
+Windows build (`flake.nix`). A mouse press on a cube sends GRAB; the hand moves on a plane through the
+grabbed point that faces the camera, so a grab moves nothing; while the island holds the cube for this
+player the client pushes its pose every tick, and on release it sends the last pose and then RELEASE
+(`cube_hold.gd`). PCVR through OpenXR is the next input path.
 
 ## Where the pieces are
 
-- **Client** — this repository: `index.html`, `tokens.css`, `net/*.mjs`.
-- **Codec + predictor** — `net/entity-packet.mjs` and `net/predict.mjs`, ports of hidama's
-  `spec/Hidama/EntityPacket.lean` and `EntityPacket/Predict.lean`; `net/selftest.mjs` checks them
-  offline (the spec vectors, a round-trip, predictor odd-symmetry). `net/space-view.mjs` checks that
-  requests and replies name their island, and `net/datagram-gate.mjs` that each datagram reaches its
-  handler, or none.
-- **Bad internet** — `net/bad-internet-gate.mjs` drives a held cube's loop over seeded paths that
-  lose, copy, jitter and stall datagrams. It holds netphysd's wire to the bounds that the island tick,
-  the push's tick and the hand's velocity in frames will remove, and its flights with the island tick
-  check that the page never moves a thrown cube back. `net/ghost-bound.mjs` ports the
-  PredictiveBvh ghost bound, and `net/correction-gate.mjs` checks the corrections drawn within it.
-- **Rotation predictor** — `net/entity_predict_rot.mjs` and `net/predict_rot_golden.csv`, emitted by
-  contract-entity-packet and copied unchanged (2f942af). Update them by copying again, never by
-  editing; `net/rotation-gate.mjs` holds the copy to the golden rows.
-- **Island heartbeat** — `net/entity_heartbeat.mjs` and `net/heartbeat_golden.csv`, emitted by
-  contract-entity-packet and copied unchanged (85641ab). Update them by copying again, never by
-  editing; `net/heartbeat-gate.mjs` holds the copy to the golden rows and checks the authority gaps
-  of `net/authority-gaps.mjs`.
-- **Prop payload** — `net/entity_prop_payload.mjs` and `net/prop_payload_golden.csv`, emitted by
-  contract-entity-packet and copied unchanged (59b7c41). Update them by copying again, never by
-  editing; `net/tick-gate.mjs` holds the copy to the golden rows and checks the frames ordered by
-  tick, the forgotten ticks and the push's tick. `net/prop-payload-gate.mjs` checks that the page's
-  codec reads and writes a prop's payload only through the copy.
-- **Capsule shadows** — `net/capsule-shadow.mjs` fits occluders to each cube, lists each tile's
-  occluders, draws the quarter-resolution target and holds its shaders.
-  `net/cone-occlusion-table-generator.mjs` writes the cone table. `net/capsule-shadow-gate.mjs` runs
-  the shader's own occlusion text in node. It checks a sphere on and off the cone's axis, a taper, an
-  ellipsoid, the direct cone toward the sun, the penumbra against distance, the ambient closed form (also
-  1.2 m under a held cube) and its 1/255 reach, the table against the generator and the closed-form
-  limits, the cap, and no shadow of a cube on itself. Over a fixed scene and the page's camera, and
-  again with an off-centre frustum, it checks that each tile's lists hold every occluder that darkens a
-  ground point or a point on a cube face, and that a screen pixel evaluates at most 0.25 occluders on
-  average. In the null engine of the page's scene library (`SCENE_LIBRARY_SCRIPT`), it gives the
-  library's XR camera two eyes from a stand-in session and checks that each eye draws its own target,
-  with its own frustum and the ground last, and that each eye's receivers read only that target.
-- **Probe** — `net/probe.mjs` puts a read-only `globalThis.cubeSandbox` on the page for tests and
-  the lab's per-island counts: `islandAuthority()` is the heartbeat report of each island and
-  `freezeMeter()` its corrections. `net/probe-gate.mjs` holds its shape.
-- **Holder mark** — `net/holder-mark.mjs` gives the label and the color of a holder, and the marks
-  for the current holds. `net/holder-mark-gate.mjs` checks them with STATE frames through the real
-  feed, and checks the holder colors against `tokens.css` in all three schemes.
-- **Packaging** — `tools/pack-web-assets.py` writes the site into FDB under `("web", …)`.
-- **Server** — the `fdbserver` HTTP/3 GET handler and the WebTransport authority path live in hidama
-  (its edge-transport design and the fdbserver data-plane work); the FDB cluster, OpenBao and the fork
-  `fdbserver` run on one Fly machine.
+- **Client**: this repository's `godot/` project. `entity_packet.gd` is the wire codec, `cube_feed.gd`
+  routes datagrams to the cubes, `cube_hold.gd` holds a cube, `cube_sandbox_discovery.gd` reads the
+  certificate-hash discovery over the engine's `HTTP3Client`, and `cube_sandbox_transport.gd` opens the
+  WebTransport session with the engine's `WebTransportPeer` (entities-godot `modules/http3`).
+- **Tests**: `godot/tests/cube_sandbox/cube_sandbox_test.gd`, headless on the pinned engine. It reads
+  the wire's golden vectors from contract-entity-packet, never a copy.
+- **Build and publish**: `flake.nix` exports Windows with the entities-godot release's editor and
+  template (pinned by hash) under Proton, writes the server host into the project, and pushes the build
+  to itch.io (`ifiregames/hidama`, channel `windows`).
+- **Server**: netphysd (hidama-netphysd, built from the datasource-foundationdb fork) and FoundationDB
+  run on one Fly machine (`hidama-fly-one-node`).

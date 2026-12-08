@@ -1,5 +1,5 @@
 {
-  description = "hidama: the cube sandbox page and the Godot cube sandbox's Windows build (exported by the engine release's Windows editor under Proton), and their push to itch.io";
+  description = "hidama: the Godot cube sandbox's Windows build (exported by the entities-godot release's Windows editor under Proton), and its push to itch.io";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
@@ -29,70 +29,49 @@
       template = engineFile "godot.windows.template_release.double.x86_64.exe" "sha256-NpbJjgPMprJNtDEEHR5ZG1ZfF5LIE5qUbyjlWoNg4bg=";
       templateConsole = engineFile "godot.windows.template_release.double.x86_64.console.exe" "sha256-tFVW93E7Apwl9JkX4hnA3OD2cWF3tl4zrE+j422drkA=";
 
-      # Only what the export reads: the Godot project and the shared host injector.
+      # Only what the export reads: the Godot project.
       source = lib.fileset.toSource {
         root = ./.;
-        fileset = lib.fileset.unions [
-          ./godot
-          ./net/inject-server-host.mjs
-        ];
+        fileset = ./godot;
       };
 
-      # The Windows export, with the server host written into the project by the shared injector, which
-      # refuses an empty or malformed host. It fails unless the pack holds the cube sandbox and the host.
+      # The Windows export, with the server host written into the project's empty hidama/server_host
+      # setting. An empty or malformed host, or a project without that empty setting, fails the build. It fails unless the pack holds the cube sandbox and the host.
       mkWindowsExport =
         serverHost:
-        pkgs.runCommand "hidama-windows"
-          {
-            nativeBuildInputs = [ pkgs.nodejs ];
-          }
-          ''
-            ${proton.environment}
-            cp -r ${source} work && chmod -R u+w work && cd work
-            SERVER_HOST=${lib.escapeShellArg serverHost} node net/inject-server-host.mjs godot/project.godot
-            mkdir -p tools out
-            cp ${editor} tools/${editorName}.exe
-            cp ${editorConsole} tools/${editorName}.console.exe
-            cp ${template} tools/template.exe
-            sed -i "s|^custom_template/release=\"\"|custom_template/release=\"Z:$PWD/tools/template.exe\"|" godot/export_presets.cfg
-            grep -q "^custom_template/release=\"Z:$PWD/tools/template.exe\"" godot/export_presets.cfg
-            wine=${proton.proton}/bin/wine
-            # An error dialog would wait for a click that never comes, so each run has a time limit.
-            timeout 600 $wine tools/${editorName}.console.exe --headless --path "Z:$PWD/godot" --import > import.log 2>&1 || true
-            timeout 600 $wine tools/${editorName}.console.exe --headless --path "Z:$PWD/godot" --export-release Windows "Z:$PWD/out/hidama.exe" > export.log 2>&1 || true
-            # The console wrapper beside the game prints its output to a terminal (hidama.console.exe).
-            cp ${templateConsole} out/hidama.console.exe
-            for file in hidama.exe hidama.pck; do
-              if [ ! -s "out/$file" ]; then
-                tail -n 40 import.log export.log >&2
-                echo "error: the Windows export has no $file" >&2
-                exit 1
-              fi
-            done
-            grep -aq 'cube_sandbox.gd' out/hidama.pck || { echo "error: the pack has no cube sandbox" >&2; exit 1; }
-            grep -aqF ${lib.escapeShellArg serverHost} out/hidama.pck || { echo "error: the pack does not carry the server host" >&2; exit 1; }
-            cp -r out "$out"
-          '';
-      # The page as Pages serves it: the tracked tree less .github and the paths .gitattributes marks
-      # export-ignore (the Godot project and this flake), the same tree `git archive` gives.
-      exportIgnored =
-        let
-          lines = lib.splitString "\n" (builtins.readFile ./.gitattributes);
-          matches = map (builtins.match "^/([^ ]+) export-ignore$") lines;
-        in
-        [ ".github" ] ++ map builtins.head (builtins.filter (m: m != null) matches);
-      page = lib.cleanSourceWith {
-        src = self;
-        filter =
-          path: _type:
-          !(lib.any (ignored: lib.hasPrefix "${toString self}/${ignored}" (toString path)) exportIgnored);
-      };
-      mkHtml =
-        serverHost:
-        pkgs.runCommand "hidama-html" { nativeBuildInputs = [ pkgs.nodejs ]; } ''
-          cp -r ${page} "$out" && chmod -R u+w "$out"
-          SERVER_HOST=${lib.escapeShellArg serverHost} node "$out/net/inject-server-host.mjs" "$out/index.html"
-          grep -qF ${lib.escapeShellArg serverHost} "$out/index.html" || { echo "error: index.html does not carry the server host" >&2; exit 1; }
+        pkgs.runCommand "hidama-windows" { } ''
+          ${proton.environment}
+          cp -r ${source} work && chmod -R u+w work && cd work
+          host=${lib.escapeShellArg serverHost}
+          if ! [[ "$host" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$ ]]; then
+            echo "error: not a server host: \"$host\". Set the variable CUBE_SANDBOX_SERVER_HOST to the server host name." >&2
+            exit 1
+          fi
+          grep -qx 'server_host=""' godot/project.godot || { echo "error: the project has no empty hidama/server_host setting" >&2; exit 1; }
+          sed -i "s|^server_host=\"\"\$|server_host=\"$host\"|" godot/project.godot
+          grep -qx "server_host=\"$host\"" godot/project.godot
+          mkdir -p tools out
+          cp ${editor} tools/${editorName}.exe
+          cp ${editorConsole} tools/${editorName}.console.exe
+          cp ${template} tools/template.exe
+          sed -i "s|^custom_template/release=\"\"|custom_template/release=\"Z:$PWD/tools/template.exe\"|" godot/export_presets.cfg
+          grep -q "^custom_template/release=\"Z:$PWD/tools/template.exe\"" godot/export_presets.cfg
+          wine=${proton.proton}/bin/wine
+          # An error dialog would wait for a click that never comes, so each run has a time limit.
+          timeout 600 $wine tools/${editorName}.console.exe --headless --path "Z:$PWD/godot" --import > import.log 2>&1 || true
+          timeout 600 $wine tools/${editorName}.console.exe --headless --path "Z:$PWD/godot" --export-release Windows "Z:$PWD/out/hidama.exe" > export.log 2>&1 || true
+          # The console wrapper beside the game prints its output to a terminal (hidama.console.exe).
+          cp ${templateConsole} out/hidama.console.exe
+          for file in hidama.exe hidama.pck; do
+            if [ ! -s "out/$file" ]; then
+              tail -n 40 import.log export.log >&2
+              echo "error: the Windows export has no $file" >&2
+              exit 1
+            fi
+          done
+          grep -aq 'cube_sandbox.gd' out/hidama.pck || { echo "error: the pack has no cube sandbox" >&2; exit 1; }
+          grep -aqF ${lib.escapeShellArg serverHost} out/hidama.pck || { echo "error: the pack does not carry the server host" >&2; exit 1; }
+          cp -r out "$out"
         '';
 
       # Push the Windows build to ifiregames/hidama with butler from nixpkgs, as this commit's short hash.
@@ -117,8 +96,6 @@
     in
     {
       packages.${system} = {
-        # SERVER_HOST=<host> nix build --impure .#html
-        html = mkHtml (builtins.getEnv "SERVER_HOST");
         # The publish: SERVER_HOST=<host> nix build --impure .#windows
         windows = mkWindowsExport (builtins.getEnv "SERVER_HOST");
         proton = proton.proton;
@@ -133,7 +110,6 @@
       checks.${system} = {
         # The same export with a stand-in host.
         windows-export = mkWindowsExport "zone.example.org";
-        html = mkHtml "zone.example.org";
       };
 
       formatter.${system} = pkgs.nixfmt;
