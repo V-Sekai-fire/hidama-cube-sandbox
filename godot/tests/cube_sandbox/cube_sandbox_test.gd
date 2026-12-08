@@ -57,6 +57,8 @@ func _initialize() -> void:
 	_check_project()
 	await _check_scene_draws_cubes(packet, scene)
 	await _check_scene_holds_a_cube(packet, scene)
+	_check_discovery()
+	await _check_scene_discovers_over_http3(scene)
 	_finish("")
 
 
@@ -187,6 +189,7 @@ func _check_project() -> void:
 	_expect(project.load("res://project.godot") == OK, "project.godot does not load")
 	_expect(project.get_value("application", "run/main_scene", "") == SCENE_PATH, "the main scene is not the cube sandbox")
 	_expect(not project.has_section("autoload"), "project.godot has autoloads")
+	_expect(project.get_value("application", "boot_splash/show_image", true) == false, "the export shows the Godot boot splash")
 
 
 func _state_frame(p_packet: Script, p_gid: int) -> PackedByteArray:
@@ -321,6 +324,91 @@ func _check_scene_holds_a_cube(p_packet: Script, p_scene: PackedScene) -> void:
 	(sandbox if viewport == root else viewport).queue_free()
 	OS.remove_logger(_logger)
 	_problems.append_array(_logger.errors)
+
+
+const DISCOVERY_PATH := "res://cube_sandbox/cube_sandbox_discovery.gd"
+const FakeHTTP3Client := preload("fake_http3_client.gd")
+const DISCOVERY_REPLY := '{"serverCertificateHashes":[{"algorithm":"sha-256","value":"wkvVgDq63s81gDhFIif-AmaFaWMYGWSFxo4sY2YlqU4"}]}'
+
+
+## The discovery fetch over HTTP3Client: URL split, a reply native-style (several chunks) and web-style
+## (the whole body, then connected again), and a client that cannot connect.
+func _check_discovery() -> void:
+	var discovery_script: Script = _load(DISCOVERY_PATH)
+	if discovery_script == null:
+		return
+	_expect(discovery_script.split_url("https://cube-sandbox.fly.dev/cert-hash") == ["cube-sandbox.fly.dev", 443, "/cert-hash"], "discovery: url split")
+	_expect(discovery_script.split_url("https://10.88.0.8:7544/cert-hash") == ["10.88.0.8", 7544, "/cert-hash"], "discovery: url with a port")
+	_expect(discovery_script.split_url("http://plain.example/cert-hash").is_empty(), "discovery: planted, a non-https url is refused")
+	for web_style in [false, true]:
+		var client := FakeHTTP3Client.new()
+		client.web_style = web_style
+		var reply := DISCOVERY_REPLY.to_utf8_buffer()
+		client.reply_chunks = [reply.slice(0, 20), reply.slice(20)]
+		var discovery: RefCounted = discovery_script.new()
+		_expect(discovery.start_with(client, "https://zone.example.org:7544/cert-hash") == OK, "discovery: starts")
+		var polls := 0
+		while not discovery.poll() and polls < 20:
+			polls += 1
+		var label := "discovery (%s)" % ("web" if web_style else "native")
+		_expect(client.connected_host == "zone.example.org" and client.connected_port == 7544 and client.requested_path == "/cert-hash",
+				label + ": connects to the host and GETs the path")
+		_expect(discovery.state == discovery_script.State.DONE and discovery.response_code == 200, label + ": done with 200")
+		_expect(discovery.body.get_string_from_utf8() == DISCOVERY_REPLY, label + ": the whole body, both chunks")
+	var refused := FakeHTTP3Client.new()
+	refused.fail_connect = true
+	var failed: RefCounted = discovery_script.new()
+	failed.start_with(refused, "https://zone.example.org/cert-hash")
+	var polls := 0
+	while not failed.poll() and polls < 20:
+		polls += 1
+	_expect(failed.state == discovery_script.State.FAILED, "discovery: a client that cannot connect fails")
+
+
+## The scene asks discovery over HTTP/3 and pins the session to the hash it returns; a discovery that
+## never answers lets the session go unpinned after the timeout, as the page does.
+func _check_scene_discovers_over_http3(p_scene: PackedScene) -> void:
+	var discovery_script: Script = _load(DISCOVERY_PATH)
+	if discovery_script == null:
+		return
+	OS.add_logger(_logger)
+	for answers in [true, false]:
+		var sandbox := p_scene.instantiate()
+		sandbox.set("autostart", false)
+		root.add_child(sandbox)
+		var transport := FakeTransport.new()
+		var client := FakeHTTP3Client.new()
+		client.reply_chunks = [DISCOVERY_REPLY.to_utf8_buffer()]
+		if not answers:
+			client.set("_polls_to_connect", 1000000) # never connects
+		sandbox.set("transport", transport)
+		sandbox.set("configuration", {url = "https://zone.example.org/zone", discovery_url = "https://zone.example.org/cert-hash", certificate_hash = "", zone = ZONE})
+		# The scene starts the fetch itself; hand it a discovery whose start() uses the fake client.
+		var hooked := HookedDiscovery.new()
+		hooked.client = client
+		sandbox.set("discovery", hooked)
+		sandbox.call("_begin_attempt")
+		var waited := 0.0
+		while transport.connected_url.is_empty() and waited < 4.0:
+			await create_timer(0.05).timeout
+			waited += 0.05
+		if answers:
+			_expect(transport.connected_certificate_hashes == PackedStringArray(["wkvVgDq63s81gDhFIif-AmaFaWMYGWSFxo4sY2YlqU4"]),
+					"scene: the session is pinned to the hash discovery gave over HTTP/3")
+		else:
+			_expect(transport.connected_url == "https://zone.example.org/zone" and transport.connected_certificate_hashes.is_empty(),
+					"scene: a discovery that never answers lets the session go unpinned after the timeout")
+		sandbox.queue_free()
+	OS.remove_logger(_logger)
+	_problems.append_array(_logger.errors)
+
+
+class HookedDiscovery:
+	extends "res://cube_sandbox/cube_sandbox_discovery.gd"
+	var client: Object
+
+	func start(p_url: String) -> Error:
+		return start_with(client, p_url)
 
 
 ## --watch=SECONDS holds each step of the hold test on screen that long.
