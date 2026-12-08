@@ -12,6 +12,8 @@ const FakeTransport := preload("fake_transport.gd")
 const CUBE_COUNT := 16
 const ZONE := 7777
 const FRAMES_MAX := 120
+## The size the page plays at in the itch.io frame.
+const HOLD_VIEWPORT_SIZE := Vector2i(1280, 720)
 
 var _problems := PackedStringArray()
 var _checks := 0
@@ -238,7 +240,12 @@ func _check_scene_holds_a_cube(p_packet: Script, p_scene: PackedScene) -> void:
 	var sandbox := p_scene.instantiate()
 	sandbox.set("autostart", false)
 	var transport := FakeTransport.new()
-	root.add_child(sandbox)
+	# The page's size in the itch.io frame. The headless root window is 64 px whatever is asked, so the
+	# scene runs in a viewport of its own.
+	var viewport := SubViewport.new()
+	viewport.size = HOLD_VIEWPORT_SIZE
+	root.add_child(viewport)
+	viewport.add_child(sandbox)
 	sandbox.call("start_with_transport", transport, "https://lab.test/zone", PackedStringArray())
 	for gid in range(1, CUBE_COUNT + 1):
 		transport.pending_datagrams.append(_state_frame(p_packet, gid))
@@ -280,11 +287,12 @@ func _check_scene_holds_a_cube(p_packet: Script, p_scene: PackedScene) -> void:
 	await create_timer(0.05).timeout
 	pushes = _pushes(p_packet, _sent_after(transport, sent_before))
 	var moved: Vector3 = Vector3.ZERO if pushes.is_empty() else p_packet.position_metres(pushes[-1].position_micrometres) - cube_position
-	# A pixel's width at the cube, for this viewport (headless: 64 px tall, so a pixel is about 12 cm there).
+	# A pixel's width at the cube, for this viewport (about 5.5 mm at 1280x720).
 	var pixel := 2.0 * camera.global_position.distance_to(cube_position) * tan(deg_to_rad(camera.fov) / 2.0) \
 			/ sandbox.get_viewport().get_visible_rect().size.y
+	_expect(sandbox.get_viewport().get_visible_rect().size == Vector2(HOLD_VIEWPORT_SIZE), "hold: the scene runs at 1280x720")
 	_expect(moved.y > 0.0 and moved.length() < 1.5 * pixel,
-			"hold: one pixel up lifts the cube %.2f mm, wanted up and under 1.5 pixels (%.2f mm)" % [moved.length() * 1000.0, 1.5 * pixel * 1000.0])
+			"hold: one pixel up lifts the cube %.3f mm, wanted up and under 1.5 pixels (%.2f mm)" % [moved.length() * 1000.0, 1.5 * pixel * 1000.0])
 	# Let go: the last pose, then RELEASE.
 	sent_before = transport.sent_datagrams.size()
 	_mouse(sandbox, screen + Vector2(0, -1), false)
@@ -302,7 +310,7 @@ func _check_scene_holds_a_cube(p_packet: Script, p_scene: PackedScene) -> void:
 	_expect(sandbox.get("held") == null, "hold: a DENIED grab lets go")
 	_expect(_pushes(p_packet, _sent_after(transport, sent_before)).is_empty(), "hold: a DENIED grab pushes nothing")
 	_mouse(sandbox, screen, false)
-	sandbox.queue_free()
+	viewport.queue_free()
 	OS.remove_logger(_logger)
 	_problems.append_array(_logger.errors)
 
