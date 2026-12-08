@@ -1,6 +1,7 @@
-[gd_scene load_steps=5 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://cube_sandbox/cube_sandbox.gd" id="1"]
+[ext_resource type="Script" path="res://cube_sandbox/cube_sandbox_hud.gd" id="2"]
 
 [sub_resource type="PlaneMesh" id="PlaneMesh_ground"]
 size = Vector2(10, 10)
@@ -36,8 +37,9 @@ surface_material_override/0 = SubResource("StandardMaterial3D_ground")
 
 [node name="Interface" type="CanvasLayer" parent="."]
 
-[node name="Status" type="Label" parent="Interface"]
-offset_left = 16.0
-offset_top = 16.0
-offset_right = 900.0
-offset_bottom = 48.0
+[node name="Hud" type="Control" parent="Interface"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+script = ExtResource("2")

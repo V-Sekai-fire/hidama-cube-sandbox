@@ -57,6 +57,7 @@ func _initialize() -> void:
 	_check_project()
 	await _check_scene_draws_cubes(packet, scene)
 	await _check_scene_holds_a_cube(packet, scene)
+	await _check_interface(packet, scene)
 	_check_discovery()
 	await _check_scene_discovers_over_http3(scene)
 	_finish("")
@@ -333,6 +334,68 @@ const DISCOVERY_REPLY := '{"serverCertificateHashes":[{"algorithm":"sha-256","va
 
 ## The discovery fetch over HTTP3Client: URL split, a reply native-style (several chunks) and web-style
 ## (the whole body, then connected again), and a client that cannot connect.
+## The interface the Babylon page had: the banner, the stats, the colour scheme, Reset positions, and the
+## holder tag on a held cube.
+func _check_interface(p_packet: Script, p_scene: PackedScene) -> void:
+	OS.add_logger(_logger)
+	var sandbox := p_scene.instantiate()
+	sandbox.set("autostart", false)
+	var transport := FakeTransport.new()
+	transport.refuse = true
+	# The page's size: in the headless 64 px root the panel's 44 px toggle would cover the cubes.
+	var viewport := SubViewport.new()
+	viewport.size = HOLD_VIEWPORT_SIZE
+	root.add_child(viewport)
+	viewport.add_child(sandbox)
+	var hud: Control = sandbox.get_node("Interface/Hud")
+	sandbox.call("start_with_transport", transport, "https://lab.test/zone", PackedStringArray())
+	await process_frame
+	await process_frame
+	_expect(String(hud.call("banner_text")).begins_with("Server unreachable"),
+			"interface: a refused session shows the unreachable banner, not %s" % hud.call("banner_text"))
+	transport.refuse = false
+	for _frame in 120:
+		await process_frame
+		if transport.status == FakeTransport.Status.UP:
+			break
+	for gid in range(1, CUBE_COUNT + 1):
+		transport.pending_datagrams.append(_state_frame(p_packet, gid))
+	for _frame in 30:
+		await process_frame
+	await create_timer(0.3).timeout
+	_expect(String(hud.call("banner_text")).is_empty(), "interface: the banner hides once the session is up")
+	var stats: String = hud.get("_stat").get_parsed_text()
+	_expect(stats.contains("cubes %d" % CUBE_COUNT) and stats.contains("authority online"),
+			"interface: the stats say %s" % stats.replace("\n", " / "))
+
+	var Schemes: Script = load("res://cube_sandbox/cube_sandbox_schemes.gd")
+	sandbox.call("apply_scheme", "blueprint")
+	var environment: Environment = sandbox.get_node("Environment").environment
+	_expect(environment.background_color == Schemes.SCHEMES.blueprint.paper, "interface: Blueprint paints the background")
+	sandbox.call("apply_scheme", "observatory")
+
+	var sent_before: int = transport.sent_datagrams.size()
+	_expect(sandbox.call("reset_positions"), "interface: Reset positions goes out while the session is up")
+	var resets := _sent_after(transport, sent_before)
+	_expect(resets.size() == 1 and resets[0].size() == 13 and resets[0][0] == 4,
+			"interface: Reset positions sends one RESET (op 4) for the one island drawn")
+
+	var player: int = sandbox.get("player")
+	var camera: Camera3D = sandbox.get_node("Camera")
+	_mouse(sandbox, camera.unproject_position(Vector3(0.3, 0.09, -0.15)), true)
+	await process_frame
+	transport.pending_datagrams.append(PackedByteArray([0, 0, 0, 0, 3]))
+	for _frame in 5:
+		await process_frame
+	var tags: Dictionary = hud.get("_tag_nodes")
+	var tag: Control = tags.get("%d:3" % ZONE)
+	_expect(tag != null and (tag.get_child(0) as Label).text == "● you", "interface: the held cube carries a \"you\" tag")
+	_mouse(sandbox, camera.unproject_position(Vector3(0.3, 0.09, -0.15)), false)
+	viewport.queue_free()
+	OS.remove_logger(_logger)
+	_problems.append_array(_logger.errors)
+
+
 func _check_discovery() -> void:
 	var discovery_script: Script = _load(DISCOVERY_PATH)
 	if discovery_script == null:

@@ -10,6 +10,8 @@ const EntityPacket := preload("entity_packet.gd")
 const OP_GRAB := 0
 const OP_STATE := 2
 const OP_RELEASE := 3
+## Puts an island's cubes back at their start (the page's "Reset positions"); gid 0.
+const OP_RESET := 4
 const OUTCOME_COMMITTED := 0
 const REQUEST_SIZE := 13
 const TICK_HZ := 64
