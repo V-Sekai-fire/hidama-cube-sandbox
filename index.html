@@ -175,6 +175,7 @@
   import { PosePacer } from "./net/pose-pacer.mjs";
   import { HeldCubePrediction, tickAt, positionAtTickStartUm } from "./net/held-cube-prediction.mjs";
   import { PointerVelocity } from "./net/pointer-velocity.mjs";
+  import { startDrag, handFor } from "./net/drag-plane.mjs";
   import { registerWebMcpTools } from "./net/webmcp.mjs";
   import { holderMarks, holderOf, playerHex } from "./net/holder-mark.mjs";
   import { jumpFloodOutlineRenderer } from "./net/jump-flood-outline.mjs";
@@ -580,12 +581,13 @@
   // Desktop pointer grab, so the sandbox is playable without a headset. Moving a held cube sets its
   // velocity (world units/s, lightly smoothed, zero once the pointer stops) so the streamed transform
   // carries the throw.
-  let dragging = null, pointerVelocity = null;
-  // Where the pointer's ray meets the drag plane, or null when it points away from it.
-  function dragPlanePoint() {
+  let dragging = null, pointerVelocity = null, drag = null;
+  // The hand for the pointer: on a plane through the grabbed point that faces the camera (net/drag-plane.mjs), so a
+  // grab starts the hand at the cube; null when the ray points away from the plane.
+  function dragHand() {
     const ray = scene.createPickingRay(scene.pointerX, scene.pointerY, null, camera);
-    const tt = (1.2 - ray.origin.y) / ray.direction.y;
-    return tt > 0 ? ray.origin.add(ray.direction.scale(tt)) : null;
+    const hand = handFor(drag, ray.origin.asArray(), ray.direction.asArray());
+    return hand && BABYLON.Vector3.FromArray(hand);
   }
   scene.onBeforeRenderObservable.add(() => { // before the pose goes up
     if (dragging) dragging.metadata.vel = BABYLON.Vector3.FromArray(pointerVelocity.at(performance.now()));
@@ -594,13 +596,14 @@
     if (pi.type === BABYLON.PointerEventTypes.POINTERDOWN && pi.pickInfo?.hit && pi.pickInfo.pickedMesh?.name.startsWith("cube")) {
       if (grab(pi.pickInfo.pickedMesh)) {
         dragging = pi.pickInfo.pickedMesh; camera.detachControl();
-        // The hand starts where the pointer meets the plane: the cube's jump onto it is not a throw.
-        pointerVelocity = new PointerVelocity((dragPlanePoint() ?? dragging.position).asArray(), performance.now());
+        // The hand starts at the cube: a grab moves nothing (hidama-netphysd#94).
+        drag = startDrag(dragging.position.asArray(), pi.pickInfo.pickedPoint.asArray(), camera.getForwardRay().direction.asArray());
+        pointerVelocity = new PointerVelocity(dragging.position.asArray(), performance.now());
       }
     } else if (pi.type === BABYLON.PointerEventTypes.POINTERUP && dragging) {
       release(dragging); dragging = null; camera.attachControl(canvas, true);
     } else if (pi.type === BABYLON.PointerEventTypes.POINTERMOVE && dragging) {
-      const next = dragPlanePoint();
+      const next = dragHand();
       if (next) {
         pointerVelocity.move(next.asArray(), performance.now());
         dragging.position.copyFrom(next);
