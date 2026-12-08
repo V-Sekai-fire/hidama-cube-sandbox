@@ -1,7 +1,7 @@
 name: itch.io
 
-# Push to itch.io (ifiregames/hidama: channel html, the page as Pages serves it with the server address
-# written in; channel windows, the Godot export) from each main commit whose ci run passed, all from flake.nix.
+# Push the Godot Windows export to itch.io (ifiregames/hidama, channel windows) from each main commit whose
+# ci run passed, from flake.nix.
 on:
   workflow_run:
     workflows: [ci]

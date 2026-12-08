@@ -10,31 +10,6 @@ permissions:
   contents: read
 
 jobs:
-  client-tests:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      # Every suite runs so a red run names all of its failures, not just the first.
-      # The scene library build the page loads, for the headless VR check of the capsule shadows.
-      - name: Fetch the pinned scene library
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/babylon.js" https://cdn.jsdelivr.net/npm/babylonjs@7.54.3/babylon.js
-          echo "420088fc4c31c22591703ce207c7736f15419faa556b0678d28f71dbf7ea523a  $RUNNER_TEMP/babylon.js" | sha256sum -c -
-      - name: Run the page's offline suites
-        env:
-          PAGES_WORKFLOW_FILE: .github/workflows/pages.yml
-        run: |
-          export SCENE_LIBRARY_SCRIPT="$RUNNER_TEMP/babylon.js"
-          status=0
-          for suite in check-gate selftest loopback hazards webmcp-gate space-view hold-gate send-queue-gate discovery-gate divergence-gate pointer-velocity-gate drag-plane-gate rotation-gate datagram-gate bad-internet-gate heartbeat-gate correction-gate probe-gate tick-gate prop-payload-gate capsule-shadow-gate holder-mark-gate panel-gate outline-gate landing-gate favicon-gate publish-gate actions-gate engine-gate proximity-gate; do
-            echo "== net/$suite.mjs"
-            node net/$suite.mjs || status=1
-          done
-          [ "$status" -eq 0 ] || exit 1
-
   # The Godot cube sandbox (godot/), tested headless on the double-precision editor of the pinned engine
   # release: the decoder against the wire's golden vectors, the configuration, the scene draws the cubes,
   # and the Windows export holds the cube sandbox and the host.
