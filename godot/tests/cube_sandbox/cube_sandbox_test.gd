@@ -54,6 +54,7 @@ func _initialize() -> void:
 	_check_config(config)
 	_check_project()
 	await _check_scene_draws_cubes(packet, scene)
+	await _check_scene_holds_a_cube(packet, scene)
 	_finish("")
 
 
@@ -229,6 +230,108 @@ func _check_scene_draws_cubes(p_packet: Script, p_scene: PackedScene) -> void:
 	sandbox.queue_free()
 	OS.remove_logger(_logger)
 	_problems.append_array(_logger.errors)
+
+
+## Real mouse events into the scene, the fake transport for the wire (hidama-netphysd#94: a grab moves nothing).
+func _check_scene_holds_a_cube(p_packet: Script, p_scene: PackedScene) -> void:
+	OS.add_logger(_logger)
+	var sandbox := p_scene.instantiate()
+	sandbox.set("autostart", false)
+	var transport := FakeTransport.new()
+	root.add_child(sandbox)
+	sandbox.call("start_with_transport", transport, "https://lab.test/zone", PackedStringArray())
+	for gid in range(1, CUBE_COUNT + 1):
+		transport.pending_datagrams.append(_state_frame(p_packet, gid))
+	for _frame in 4:
+		await process_frame
+	var camera: Camera3D = sandbox.get_node("Camera")
+	var cube_position := Vector3(0.3, 0.09, -0.15) # cube 3's pose in _state_frame
+	var screen := camera.unproject_position(cube_position)
+	var player: int = sandbox.get("player")
+	var sent_before := transport.sent_datagrams.size()
+	_mouse(sandbox, screen, true)
+	await process_frame
+	var grab := _sent_after(transport, sent_before)
+	# The page's encodeRequest: action u8, then zone, gid and player as big-endian u32.
+	var expected := PackedByteArray([0])
+	for word: int in [ZONE, 3, player]:
+		expected.append_array(PackedByteArray([(word >> 24) & 0xff, (word >> 16) & 0xff, (word >> 8) & 0xff, word & 0xff]))
+	_expect(grab.size() == 1 and grab[0] == expected, "hold: a press on cube 3 sends one GRAB for it, as the page encodes it")
+	# COMMITTED for gid 3, then hold still: every push is at the cube, to 1 µm.
+	transport.pending_datagrams.append(PackedByteArray([0, 0, 0, 0, 3]))
+	sent_before = transport.sent_datagrams.size()
+	await create_timer(0.1).timeout
+	var pushes := _pushes(p_packet, _sent_after(transport, sent_before))
+	_expect(pushes.size() >= 3, "hold: pushes every tick while held (%d in 0.1 s)" % pushes.size())
+	var worst := 0.0
+	for push: Dictionary in pushes:
+		worst = maxf(worst, (p_packet.position_metres(push.position_micrometres) - cube_position).length())
+		_expect(p_packet.owner_of(push.class_owner) == player and push.sub_index == ZONE and push.gid == 3,
+				"hold: a push is a prop of this player, in the cube's island")
+	_expect(worst <= 1e-6, "hold: a grab moves the cube %.1f µm, wanted at most 1" % (worst * 1e6))
+	# Planted control: the page's old fixed plane at y = 1.2 m puts the hand far from the cube.
+	var origin := camera.project_ray_origin(screen + Vector2(0, -1))
+	var direction := camera.project_ray_normal(screen + Vector2(0, -1))
+	var fixed_plane_hand: Variant = Plane(Vector3.UP, 1.2).intersects_ray(origin, direction)
+	_expect(fixed_plane_hand == null or ((fixed_plane_hand as Vector3) - cube_position).length() > 1e-6, "hold: planted control, the fixed plane fails the 1 µm check")
+	# One pixel up lifts the cube by about a pixel's width at the cube, never toward the horizon.
+	_motion(sandbox, screen + Vector2(0, -1))
+	sent_before = transport.sent_datagrams.size()
+	await create_timer(0.05).timeout
+	pushes = _pushes(p_packet, _sent_after(transport, sent_before))
+	var moved: Vector3 = Vector3.ZERO if pushes.is_empty() else p_packet.position_metres(pushes[-1].position_micrometres) - cube_position
+	# A pixel's width at the cube, for this viewport (headless: 64 px tall, so a pixel is about 12 cm there).
+	var pixel := 2.0 * camera.global_position.distance_to(cube_position) * tan(deg_to_rad(camera.fov) / 2.0) \
+			/ sandbox.get_viewport().get_visible_rect().size.y
+	_expect(moved.y > 0.0 and moved.length() < 1.5 * pixel,
+			"hold: one pixel up lifts the cube %.2f mm, wanted up and under 1.5 pixels (%.2f mm)" % [moved.length() * 1000.0, 1.5 * pixel * 1000.0])
+	# Let go: the last pose, then RELEASE.
+	sent_before = transport.sent_datagrams.size()
+	_mouse(sandbox, screen + Vector2(0, -1), false)
+	await process_frame
+	var tail := _sent_after(transport, sent_before)
+	_expect(tail.size() >= 2 and tail[-2].size() == p_packet.SIZE and tail[-1].size() == 13 and tail[-1][0] == 3 and tail[-1][8] == 3,
+			"hold: a release sends the last pose, then RELEASE for cube 3")
+	_expect(sandbox.get("held") == null, "hold: a release lets go on screen")
+	# A grab the authority denies goes back to the feed, and sends no push.
+	_mouse(sandbox, screen, true)
+	await process_frame
+	transport.pending_datagrams.append(PackedByteArray([1, 0, 0, 0, 3]))
+	sent_before = transport.sent_datagrams.size()
+	await create_timer(0.05).timeout
+	_expect(sandbox.get("held") == null, "hold: a DENIED grab lets go")
+	_expect(_pushes(p_packet, _sent_after(transport, sent_before)).is_empty(), "hold: a DENIED grab pushes nothing")
+	_mouse(sandbox, screen, false)
+	sandbox.queue_free()
+	OS.remove_logger(_logger)
+	_problems.append_array(_logger.errors)
+
+
+func _mouse(p_sandbox: Node, p_position: Vector2, p_pressed: bool) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.pressed = p_pressed
+	event.position = p_position
+	p_sandbox.get_viewport().push_input(event)
+
+
+func _motion(p_sandbox: Node, p_position: Vector2) -> void:
+	var event := InputEventMouseMotion.new()
+	event.position = p_position
+	p_sandbox.get_viewport().push_input(event)
+
+
+func _sent_after(p_transport: RefCounted, p_count: int) -> Array[PackedByteArray]:
+	var sent: Array[PackedByteArray] = p_transport.sent_datagrams
+	return sent.slice(p_count)
+
+
+func _pushes(p_packet: Script, p_datagrams: Array[PackedByteArray]) -> Array[Dictionary]:
+	var pushes: Array[Dictionary] = []
+	for datagram in p_datagrams:
+		if datagram.size() == p_packet.SIZE:
+			pushes.append(p_packet.decode(datagram))
+	return pushes
 
 
 func _argument(p_prefix: String, p_default: String) -> String:
