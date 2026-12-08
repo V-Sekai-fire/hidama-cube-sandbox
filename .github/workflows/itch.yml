@@ -1,7 +1,7 @@
 name: itch.io
 
-# Push the page to itch.io (ifiregames/hidama, channel html) as a browser build, from each main commit
-# whose ci run passed. The bundle is the same tree Pages serves, with the server address written in.
+# Push to itch.io (ifiregames/hidama: channel html, the page as Pages serves it with the server address
+# written in; channel windows, the Godot export) from each main commit whose ci run passed, all from flake.nix.
 on:
   workflow_run:
     workflows: [ci]
@@ -24,40 +24,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      - name: Build the bundle
-        env:
-          SERVER_HOST: ${{ vars.CUBE_SANDBOX_SERVER_HOST }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/bundle"
-          git archive HEAD | tar -x -C "$RUNNER_TEMP/bundle"
-          rm -rf "$RUNNER_TEMP/bundle/.github"
-          node net/inject-server-host.mjs "$RUNNER_TEMP/bundle/index.html"
       - uses: DeterminateSystems/determinate-nix-action@d807decd753207f0fad037e6bef17ded35c92b04 # v3.24.5
-      # flake.nix exports it: the engine release's Windows editor under Proton, inside the Nix build.
-      - name: Export the Godot cube sandbox for Windows
-        env:
-          SERVER_HOST: ${{ vars.CUBE_SANDBOX_SERVER_HOST }}
-        run: |
-          nix build --impure -L '.#windows'
-          cp -rL result "$RUNNER_TEMP/windows"
-      - name: Fetch the pinned butler
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/butler.zip" https://broth.itch.zone/butler/linux-amd64/15.32.0/archive/default
-          cd "$RUNNER_TEMP"
-          echo "2335971394ef6596f95ded0833e85ee28755e13761716ef4c91d6b11f69162f5  butler.zip" | sha256sum -c -
-          unzip -q butler.zip -d butler
-          chmod +x butler/butler
       - name: Push to itch.io
         env:
           BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
-        run: |
-          if [ -z "$BUTLER_API_KEY" ]; then
-            echo "::error::Set the secret BUTLER_API_KEY (an itch.io API key that can push to ifiregames/hidama)."
-            exit 1
-          fi
-          version=$(git rev-parse --short HEAD)
-          "$RUNNER_TEMP/butler/butler" push "$RUNNER_TEMP/bundle" ifiregames/hidama:html --userversion "$version"
-          "$RUNNER_TEMP/butler/butler" push "$RUNNER_TEMP/windows" ifiregames/hidama:windows --userversion "$version"
+          SERVER_HOST: ${{ vars.CUBE_SANDBOX_SERVER_HOST }}
+        # flake.nix builds both channels (the page with the server address written in, and the Windows
+        # export by the engine release's Windows editor under Proton) and pushes them with nixpkgs' butler.
+        run: nix run --impure -L .#itch

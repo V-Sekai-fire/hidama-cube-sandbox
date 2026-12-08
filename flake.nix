@@ -1,5 +1,5 @@
 {
-  description = "hidama: the Godot cube sandbox's Windows build, exported by the engine release's Windows editor under Proton";
+  description = "hidama: the cube sandbox page and the Godot cube sandbox's Windows build (exported by the engine release's Windows editor under Proton), and their push to itch.io";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
@@ -73,17 +73,69 @@
             grep -aqF ${lib.escapeShellArg serverHost} out/hidama.pck || { echo "error: the pack does not carry the server host" >&2; exit 1; }
             cp -r out "$out"
           '';
+      # The page as Pages serves it: the tracked tree less .github and the paths .gitattributes marks
+      # export-ignore (the Godot project and this flake), the same tree `git archive` gives.
+      exportIgnored =
+        let
+          lines = lib.splitString "\n" (builtins.readFile ./.gitattributes);
+          matches = map (builtins.match "^/([^ ]+) export-ignore$") lines;
+        in
+        [ ".github" ] ++ map builtins.head (builtins.filter (m: m != null) matches);
+      page = lib.cleanSourceWith {
+        src = self;
+        filter =
+          path: _type:
+          !(lib.any (ignored: lib.hasPrefix "${toString self}/${ignored}" (toString path)) exportIgnored);
+      };
+      mkHtml =
+        serverHost:
+        pkgs.runCommand "hidama-html" { nativeBuildInputs = [ pkgs.nodejs ]; } ''
+          cp -r ${page} "$out" && chmod -R u+w "$out"
+          SERVER_HOST=${lib.escapeShellArg serverHost} node "$out/net/inject-server-host.mjs" "$out/index.html"
+          grep -qF ${lib.escapeShellArg serverHost} "$out/index.html" || { echo "error: index.html does not carry the server host" >&2; exit 1; }
+        '';
+
+      # Push both channels of ifiregames/hidama with butler from nixpkgs, as this commit's short hash.
+      # SERVER_HOST=<host> BUTLER_API_KEY=<key> nix run --impure .#itch
+      mkItchPush =
+        serverHost:
+        let
+          html = mkHtml serverHost;
+          windows = mkWindowsExport serverHost;
+          version = self.shortRev or "dirty";
+        in
+        pkgs.writeShellApplication {
+          name = "hidama-itch-push";
+          runtimeInputs = [ pkgs.butler ];
+          text = ''
+            if [ -z "''${BUTLER_API_KEY:-}" ]; then
+              echo "error: set BUTLER_API_KEY (an itch.io API key that can push to ifiregames/hidama)" >&2
+              exit 1
+            fi
+            butler push ${html} ifiregames/hidama:html --userversion ${version}
+            butler push ${windows} ifiregames/hidama:windows --userversion ${version}
+          '';
+        };
     in
     {
       packages.${system} = {
+        # SERVER_HOST=<host> nix build --impure .#html
+        html = mkHtml (builtins.getEnv "SERVER_HOST");
         # The publish: SERVER_HOST=<host> nix build --impure .#windows
         windows = mkWindowsExport (builtins.getEnv "SERVER_HOST");
         proton = proton.proton;
+        itch = mkItchPush (builtins.getEnv "SERVER_HOST");
+      };
+
+      apps.${system}.itch = {
+        type = "app";
+        program = lib.getExe self.packages.${system}.itch;
       };
 
       checks.${system} = {
         # The same export with a stand-in host.
         windows-export = mkWindowsExport "zone.example.org";
+        html = mkHtml "zone.example.org";
       };
 
       formatter.${system} = pkgs.nixfmt;
