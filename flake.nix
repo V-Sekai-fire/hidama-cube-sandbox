@@ -11,23 +11,23 @@
       lib = pkgs.lib;
       proton = import ./nix/proton.nix { inherit pkgs; };
 
-      # The engine release the client is exported with: its Windows editor and template, by hash. No Linux
-      # editor: the Windows editor runs under Proton.
-      engineRelease = "v0.0.0-20261113200510-2bb0aa62247c";
+      # The engine release the client is exported with: entities-godot's own flake (dev/flake-engine) builds
+      # the Windows editor and template, double precision, Vulkan, with modules/http3 (WebTransportPeer and
+      # HTTP3Client over picoquic). By hash. No Linux editor: the Windows editor runs under Proton. Its
+      # builds link no FoundationDB, so the export ships no fdb_c.dll.
+      engineRelease = "v0.0.0-20261208040009-1437b1cd6e5a";
       engineFile =
         name: sha256:
         pkgs.fetchurl {
-          url = "https://github.com/V-Sekai-fire/entities-zone/releases/download/${engineRelease}/${name}";
+          url = "https://github.com/V-Sekai-fire/entities-godot/releases/download/${engineRelease}/${name}";
           inherit sha256;
         };
       # The console wrapper starts the editor named as itself without ".console", so both keep their names.
-      editorName = "godot.windows.editor.double.x86_64.llvm";
-      editor = engineFile "${editorName}.exe" "8ed6cbebe9f3f7c324abc6af01a9ac978470f65ecd28b6fa05af7a05989846ec";
-      editorConsole = engineFile "${editorName}.console.exe" "b44ed11cd2b1b8e051a865347fcbd9cc7ee8243da1721e7245f735a0d2565df4";
-      template = engineFile "godot.windows.template_release.double.x86_64.llvm.exe" "c018e4e0362905df92493f3454267619e34eb2a4c3b14ba7522bd986476654da";
-      # This release's editor and template link the FoundationDB client through modules/sqlite. The flake
-      # engine's builds do not, and this goes when the export moves to them.
-      fdbClient = engineFile "fdb_c.dll" "a3c95e5b33357b9bb478ba0632efb02b16cd6b66fb858cfc28941a4af5d8c889";
+      editorName = "godot.windows.editor.double.x86_64";
+      editor = engineFile "${editorName}.exe" "sha256-WmGOB5oOYKRc5OoG+l/8pHuLMVdDQu5dWv0xvUEMrUg=";
+      editorConsole = engineFile "${editorName}.console.exe" "sha256-oXVxxSoR8Jyrxu90FJFqWck+oLS5J9xIchqSdcDe+RI=";
+      template = engineFile "godot.windows.template_release.double.x86_64.exe" "sha256-NpbJjgPMprJNtDEEHR5ZG1ZfF5LIE5qUbyjlWoNg4bg=";
+      templateConsole = engineFile "godot.windows.template_release.double.x86_64.console.exe" "sha256-tFVW93E7Apwl9JkX4hnA3OD2cWF3tl4zrE+j422drkA=";
 
       # Only what the export reads: the Godot project and the shared host injector.
       source = lib.fileset.toSource {
@@ -54,14 +54,14 @@
             cp ${editor} tools/${editorName}.exe
             cp ${editorConsole} tools/${editorName}.console.exe
             cp ${template} tools/template.exe
-            cp ${fdbClient} tools/fdb_c.dll
             sed -i "s|^custom_template/release=\"\"|custom_template/release=\"Z:$PWD/tools/template.exe\"|" godot/export_presets.cfg
             grep -q "^custom_template/release=\"Z:$PWD/tools/template.exe\"" godot/export_presets.cfg
             wine=${proton.proton}/bin/wine
             # An error dialog would wait for a click that never comes, so each run has a time limit.
             timeout 600 $wine tools/${editorName}.console.exe --headless --path "Z:$PWD/godot" --import > import.log 2>&1 || true
             timeout 600 $wine tools/${editorName}.console.exe --headless --path "Z:$PWD/godot" --export-release Windows "Z:$PWD/out/hidama.exe" > export.log 2>&1 || true
-            cp ${fdbClient} out/fdb_c.dll
+            # The console wrapper beside the game prints its output to a terminal (hidama.console.exe).
+            cp ${templateConsole} out/hidama.console.exe
             for file in hidama.exe hidama.pck; do
               if [ ! -s "out/$file" ]; then
                 tail -n 40 import.log export.log >&2
@@ -95,12 +95,11 @@
           grep -qF ${lib.escapeShellArg serverHost} "$out/index.html" || { echo "error: index.html does not carry the server host" >&2; exit 1; }
         '';
 
-      # Push both channels of ifiregames/hidama with butler from nixpkgs, as this commit's short hash.
+      # Push the Windows build to ifiregames/hidama with butler from nixpkgs, as this commit's short hash.
       # SERVER_HOST=<host> BUTLER_API_KEY=<key> nix run --impure .#itch
       mkItchPush =
         serverHost:
         let
-          html = mkHtml serverHost;
           windows = mkWindowsExport serverHost;
           version = self.shortRev or "dirty";
         in
@@ -112,7 +111,6 @@
               echo "error: set BUTLER_API_KEY (an itch.io API key that can push to ifiregames/hidama)" >&2
               exit 1
             fi
-            butler push ${html} ifiregames/hidama:html --userversion ${version}
             butler push ${windows} ifiregames/hidama:windows --userversion ${version}
           '';
         };

@@ -71,12 +71,14 @@ test("planted: a bad host, or a project without the empty setting, is refused fo
 	assert.doesNotThrow(() => injectGodotServerHost(read("../godot/project.godot"), "zone.example.org"));
 });
 
-test("itch.io gets the Windows export from the flake, beside the html build", () => {
+test("itch.io gets only the Windows export from the flake, built with the entities-godot engine", () => {
 	const text = read("../.github/workflows/itch.yml");
 	assert.match(text, /SERVER_HOST: \$\{\{ vars\.CUBE_SANDBOX_SERVER_HOST \}\}/);
 	assert.match(text, /run: nix run --impure -L \.#itch\n/);
 	const flake = read("../flake.nix");
-	assert.match(flake, /butler push \$\{html\} ifiregames\/hidama:html/);
+	assert.doesNotMatch(flake, /hidama:html/, "the web build is dropped: nothing pushes the html channel");
+	assert.match(flake, /url = "https:\/\/github\.com\/V-Sekai-fire\/entities-godot\/releases\/download\/\$\{engineRelease\}/, "the Windows editor and template come from an entities-godot release");
+	assert.doesNotMatch(flake, /fdb_c\.dll"/, "the entities-godot builds link no FoundationDB, so no fdb_c.dll ships");
 	assert.match(flake, /butler push \$\{windows\} ifiregames\/hidama:windows/);
 	assert.match(flake, /windows = mkWindowsExport serverHost;/, "the push uses the same export");
 	assert.match(flake, /node net\/inject-server-host\.mjs godot\/project\.godot/, "the flake must use the shared script");
