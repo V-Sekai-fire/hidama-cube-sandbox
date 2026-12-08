@@ -189,6 +189,7 @@ func _check_project() -> void:
 	_expect(project.load("res://project.godot") == OK, "project.godot does not load")
 	_expect(project.get_value("application", "run/main_scene", "") == SCENE_PATH, "the main scene is not the cube sandbox")
 	_expect(not project.has_section("autoload"), "project.godot has autoloads")
+	_expect(project.get_value("application", "boot_splash/show_image", true) == false, "the export shows the Godot boot splash")
 
 
 func _state_frame(p_packet: Script, p_gid: int) -> PackedByteArray:
