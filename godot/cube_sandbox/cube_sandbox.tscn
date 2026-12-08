@@ -33,7 +33,6 @@ surface_material_override/0 = SubResource("StandardMaterial3D_ground")
 
 [node name="Cubes" type="Node3D" parent="."]
 
-[node name="Discovery" type="HTTPRequest" parent="."]
 
 [node name="Interface" type="CanvasLayer" parent="."]
 

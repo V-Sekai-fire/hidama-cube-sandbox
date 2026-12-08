@@ -10,6 +10,7 @@ const Config := preload("cube_sandbox_config.gd")
 const Transport := preload("cube_sandbox_transport.gd")
 const CubeFeed := preload("cube_feed.gd")
 const CubeHold := preload("cube_hold.gd")
+const Discovery := preload("cube_sandbox_discovery.gd")
 
 const CUBE_SIZE_METRES := 0.18
 const RECONNECT_INTERVAL_SECONDS := 0.5
@@ -28,6 +29,9 @@ enum Phase { IDLE, DISCOVERING, CONNECTING, UP, WAITING }
 
 var configuration := {}
 var transport: Object
+## The certificate-hash fetch over HTTP/3; tests swap in a fake with the same methods.
+var discovery: Object = Discovery.new()
+var _discovery_seconds := 0.0
 var feed := CubeFeed.new()
 var _phase := Phase.IDLE
 ## This client's 24-bit player id, the owner of its pushes.
@@ -44,15 +48,12 @@ var _cube_mesh := BoxMesh.new()
 
 @onready var _cube_parent: Node3D = $Cubes
 @onready var _status: Label = $Interface/Status
-@onready var _discovery: HTTPRequest = $Discovery
 
 
 func _ready() -> void:
 	_cube_mesh.size = Vector3.ONE * CUBE_SIZE_METRES
 	$Camera.look_at_from_position(CAMERA_POSITION, CAMERA_TARGET)
 	$Sun.look_at_from_position(Vector3.ZERO, SUN_DIRECTION)
-	_discovery.timeout = DISCOVERY_TIMEOUT_SECONDS
-	_discovery.request_completed.connect(_on_discovery_completed)
 	if not autostart:
 		return
 	configuration = Config.from_page()
@@ -96,16 +97,25 @@ func _begin_attempt() -> void:
 	else:
 		_phase = Phase.DISCOVERING
 		_show("Asking discovery for the certificate…")
-		if _discovery.request(configuration.discovery_url) != OK:
-			_open_session(PackedStringArray())
+		_discovery_seconds = DISCOVERY_TIMEOUT_SECONDS
+		if discovery.start(configuration.discovery_url) != OK:
+			_finish_discovery()
 
 
-func _on_discovery_completed(p_result: int, p_code: int, _headers: PackedStringArray, p_body: PackedByteArray) -> void:
+## The discovery fetch is done, failed or out of time: connect, pinned to the hashes it gave, if any.
+func _finish_discovery() -> void:
 	var hashes := PackedStringArray()
-	if p_result == HTTPRequest.RESULT_SUCCESS and p_code == 200:
-		hashes = Config.certificate_hashes_from_discovery(p_body.get_string_from_utf8())
+	if discovery.state == Discovery.State.DONE and discovery.response_code == 200:
+		hashes = Config.certificate_hashes_from_discovery(discovery.body.get_string_from_utf8())
+	discovery.close()
 	# Discovery unreachable: connect unpinned and let the handshake decide, as the page does.
 	_open_session(hashes)
+
+
+func _poll_discovery(p_delta: float) -> void:
+	_discovery_seconds -= p_delta
+	if discovery.poll() or _discovery_seconds <= 0.0:
+		_finish_discovery()
 
 
 func _open_session(p_certificate_hashes: PackedStringArray) -> void:
@@ -124,6 +134,8 @@ func _wait_and_retry() -> void:
 
 func _process(p_delta: float) -> void:
 	match _phase:
+		Phase.DISCOVERING:
+			_poll_discovery(p_delta)
 		Phase.CONNECTING, Phase.UP:
 			_poll_session()
 		Phase.WAITING:
