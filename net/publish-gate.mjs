@@ -1,7 +1,7 @@
 // Gates for publishing the page. The page source holds no server address; every publish (the Pages site
 // and the itch.io build) writes it in with one shared script, net/inject-server-host.mjs, which refuses an
-// empty or malformed host. The itch.io build is pushed only from a commit whose ci run passed on main,
-// with a butler download pinned by hash.
+// empty or malformed host. The itch.io build is pushed only from a commit whose ci run passed on main, by
+// flake.nix (nix run .#itch), with butler from the nixpkgs flake.lock pins.
 // Run: node net/publish-gate.mjs
 
 import assert from "node:assert/strict";
@@ -32,10 +32,14 @@ test("a page without the empty server meta is refused", async () => {
 });
 
 test("both publishes use the shared script and no copy of it", () => {
-	for (const workflow of ["pages.yml", "itch.yml"]) {
-		const text = read(`../.github/workflows/${workflow}`);
-		assert.match(text, /node net\/inject-server-host\.mjs \S*index\.html/, `${workflow} must call the shared script`);
-		assert.doesNotMatch(text, /sed -i .*hidama-server/, `${workflow} must not copy the injection`);
+	const pages = read("../.github/workflows/pages.yml");
+	assert.match(pages, /node net\/inject-server-host\.mjs \S*index\.html/, "pages.yml must call the shared script");
+	const flake = read("../flake.nix");
+	assert.match(flake, /node "\$out\/net\/inject-server-host\.mjs" "\$out\/index\.html"/, "the flake's html must call the shared script");
+	assert.match(flake, /html = mkHtml \(builtins\.getEnv "SERVER_HOST"\)/);
+	assert.match(flake, /html = mkHtml "zone\.example\.org"/, "ci's check must build the same html");
+	for (const text of [pages, flake, read("../.github/workflows/itch.yml")]) {
+		assert.doesNotMatch(text, /sed -i .*hidama-server/, "no copy of the injection");
 	}
 });
 
@@ -44,7 +48,10 @@ test("the itch.io build is pushed only after ci passes on main, with a pinned bu
 	assert.match(text, /workflow_run:\s*\n\s*workflows: \[ci\]/);
 	assert.match(text, /branches: \[main\]/);
 	assert.match(text, /github\.event\.workflow_run\.conclusion == 'success'/);
-	assert.match(text, /[0-9a-f]{64} {2}butler\.zip" \| sha256sum -c -/);
+	// butler comes from nixpkgs at the flake.lock pin, not a download.
+	assert.match(read("../flake.nix"), /runtimeInputs = \[ pkgs\.butler \]/);
+	assert.match(read("../flake.lock"), /"nixpkgs": \{\s*"locked": \{[^}]*"narHash": "sha256-[^"]+"[^}]*"rev": "[0-9a-f]{40}"/);
+	assert.doesNotMatch(text, /broth\.itch\.zone|curl /, "no butler download outside the flake");
 });
 
 const godotProject = '[application]\n\nconfig/name="hidama"\n\n[hidama]\n\nserver_host=""\n';
@@ -66,9 +73,12 @@ test("planted: a bad host, or a project without the empty setting, is refused fo
 
 test("itch.io gets the Windows export from the flake, beside the html build", () => {
 	const text = read("../.github/workflows/itch.yml");
-	assert.match(text, /SERVER_HOST: \$\{\{ vars\.CUBE_SANDBOX_SERVER_HOST \}\}\n\s*run: \|\n\s*nix build --impure -L '\.#windows'/);
-	assert.match(text, /butler" push "\$RUNNER_TEMP\/windows" ifiregames\/hidama:windows/);
+	assert.match(text, /SERVER_HOST: \$\{\{ vars\.CUBE_SANDBOX_SERVER_HOST \}\}/);
+	assert.match(text, /run: nix run --impure -L \.#itch\n/);
 	const flake = read("../flake.nix");
+	assert.match(flake, /butler push \$\{html\} ifiregames\/hidama:html/);
+	assert.match(flake, /butler push \$\{windows\} ifiregames\/hidama:windows/);
+	assert.match(flake, /windows = mkWindowsExport serverHost;/, "the push uses the same export");
 	assert.match(flake, /node net\/inject-server-host\.mjs godot\/project\.godot/, "the flake must use the shared script");
 	assert.match(flake, /windows = mkWindowsExport \(builtins\.getEnv "SERVER_HOST"\)/);
 	assert.match(flake, /windows-export = mkWindowsExport "zone\.example\.org"/, "ci's check must be the same export");
@@ -78,8 +88,9 @@ test("itch.io gets the Windows export from the flake, beside the html build", ()
 
 test("the Godot project ships in neither page bundle", () => {
 	assert.match(read("../.github/workflows/pages.yml"), /run: rm -rf godot flake.nix flake.lock nix\n/, "pages.yml must leave godot/ and the flake out");
-	assert.match(read("../.gitattributes"), /^\/godot export-ignore$/m, "the itch.io archive must leave godot/ out");
-	assert.match(read("../.github/workflows/itch.yml"), /git archive HEAD/, "itch.yml must bundle with git archive");
+	assert.match(read("../.gitattributes"), /^\/godot export-ignore$/m, "the itch.io html must leave godot/ out");
+	// The flake's html reads the export-ignore paths from .gitattributes, so it is the tree git archive gives.
+	assert.match(read("../flake.nix"), /builtins\.match "\^\/\(\[\^ \]\+\) export-ignore\$"/, "the flake's html must drop the export-ignore paths");
 });
 
 run();
