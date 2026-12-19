@@ -17,6 +17,8 @@ var _logger := ShaderErrorLogger.new()
 var _camera: Camera3D
 var _lines: ShaderMaterial
 var _sphere: MeshInstance3D
+var _main_meshes: Array[MeshInstance3D] = []
+var _sun: DirectionalLight3D
 
 
 class ShaderErrorLogger extends Logger:
@@ -54,6 +56,7 @@ func _add_mesh(p_mesh: Mesh, p_material: Material, p_transform: Transform3D) -> 
 	node.material_override = p_material
 	node.transform = p_transform
 	root.add_child(node)
+	_main_meshes.append(node)
 	return node
 
 
@@ -69,7 +72,10 @@ func _build_scene() -> void:
 	root.add_child(world)
 	var sun := DirectionalLight3D.new()
 	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 12.0
 	root.add_child(sun)
+	_sun = sun
+	RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_ULTRA)
 	sun.look_at_from_position(Vector3(4.0, 2.5, 0.5), Vector3.ZERO)
 	_camera = Camera3D.new()
 	root.add_child(_camera)
@@ -153,6 +159,44 @@ func _sphere_levels(p_image: Image) -> Array:
 	return [levels, float(counts[1]) / total if counts.size() > 1 else 0.0]
 
 
+## The floor's shadows, below the horizon: boundary pixels over the square root of the shadowed area.
+func _shadow_raggedness(p_image: Image) -> float:
+	var width := p_image.get_width()
+	var height := p_image.get_height()
+	var top := int(_camera.unproject_position(Vector3(0.0, 0.0, -5.5)).y) + 2
+	var floor_level := _floor_luminance(p_image, top)
+	var shadow := PackedByteArray()
+	shadow.resize(width * height)
+	var area := 0
+	for y in range(top, height):
+		for x in width:
+			var lum := p_image.get_pixel(x, y).get_luminance()
+			if lum < floor_level - 0.04 and lum > floor_level - 0.4:
+				shadow[y * width + x] = 1
+				area += 1
+	var boundary := 0
+	for y in range(top + 1, height - 1):
+		for x in range(1, width - 1):
+			var at := y * width + x
+			if shadow[at] == 1 and (shadow[at - 1] == 0 or shadow[at + 1] == 0 or shadow[at - width] == 0 or shadow[at + width] == 0):
+				boundary += 1
+	return boundary / sqrt(maxf(area, 1.0))
+
+
+## The lit floor's luminance: the most common level below the horizon.
+static func _floor_luminance(p_image: Image, p_top: int) -> float:
+	var histogram := {}
+	for y in range(p_top, p_image.get_height()):
+		for x in p_image.get_width():
+			var level := int(round(p_image.get_pixel(x, y).get_luminance() * 255.0))
+			histogram[level] = histogram.get(level, 0) + 1
+	var best := 0
+	for level: int in histogram:
+		if histogram[level] > histogram.get(best, 0):
+			best = level
+	return best / 255.0
+
+
 func _expect(p_condition: bool, p_what: String) -> void:
 	_checks += 1
 	print(("  ok    " if p_condition else "  FAIL  ") + p_what)
@@ -201,6 +245,26 @@ func _run() -> void:
 	var unrimmed := _touched(bare, await _render())
 	_expect(rimmed > 50, "rim: %d pixels lit by the depth rim (> 50)" % rimmed)
 	_expect(unrimmed == 0, "control: rim strength 0 lights %d pixels (0)" % unrimmed)
+
+	# Hairs on cast shadows: a frayed shadow edge is long for its area. A sun whose shadow covers the scene closely,
+	# a soft-shadow filter with enough samples and a soft toon edge keep it clean; the defaults (a 100 m shadow,
+	# few samples) and a hard edge are the control.
+	_set_lines({lines_enabled = false, rim_enabled = false})
+	var clean_image := await _render()
+	clean_image.save_png("/tmp/client-live/shadow-clean.png")
+	var clean := _shadow_raggedness(clean_image)
+	_sun.directional_shadow_max_distance = 100.0
+	RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_LOW)
+	for node in _main_meshes:
+		(node.material_override as ShaderMaterial).set_shader_parameter("shadow_softness", 0.0)
+	var frayed_image := await _render()
+	frayed_image.save_png("/tmp/client-live/shadow-frayed.png")
+	var frayed := _shadow_raggedness(frayed_image)
+	_sun.directional_shadow_max_distance = 12.0
+	RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_ULTRA)
+	for node in _main_meshes:
+		(node.material_override as ShaderMaterial).set_shader_parameter("shadow_softness", 0.2)
+	_expect(frayed > clean * 1.25, "shadows: edge length over the root of area %.1f clean, %.1f with the default shadow and a hard edge (frayed >= 1.25x)" % [clean, frayed])
 
 	var save_to := ""
 	for argument in OS.get_cmdline_user_args():

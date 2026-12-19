@@ -22,6 +22,8 @@ uniform float shade_threshold : hint_range(0.0, 1.0) = 0.5;
 uniform float shade_softness : hint_range(0.0, 0.5) = 0.02;
 /** How much cast shadow reaches the shading from directional lights. 1 takes all of it; 0 takes none, as for a reference card. */
 uniform float shadow_receive : hint_range(0.0, 1.0) = 1.0;
+/** Half the width of a cast shadow's edge. A shadow map's filtered edge is noisy; a hard step turns that noise into hairs. */
+uniform float shadow_softness : hint_range(0.0, 0.5) = 0.2;
 /** Replace the two tones with the ramp texture: u is the half-Lambert term times shadow, the texel the tone. */
 uniform bool use_ramp = false;
 /** One row per material: the lightmap's alpha picks the row. */
@@ -186,6 +188,8 @@ void light() {
 	// A directional light's ATTENUATION is its shadow alone, so shadow_receive can scale it; other lights' also
 	// carries distance falloff, which stays.
 	float attenuation = LIGHT_IS_DIRECTIONAL ? mix(1.0, ATTENUATION, shadow_receive) : ATTENUATION;
+	// The cast shadow gets its own, wider edge, so the shadow filter's noise reads as a soft edge, not as hairs.
+	float shadow = LIGHT_IS_DIRECTIONAL ? smoothstep(0.5 - shadow_softness, 0.5 + shadow_softness + 1e-4, attenuation) : 1.0;
 	float lit;
 	if (use_face_map) {
 		// The light's angle about the head, from 0 (in front) to 1 (behind), against the map's threshold for the
@@ -195,9 +199,9 @@ void light() {
 		vec3 across = light_world - up * dot(light_world, up);
 		float around = dot(across, across) > 1e-8 ? acos(clamp(dot(normalize(across), normalize(face_forward)), -1.0, 1.0)) / PI : 0.5;
 		float threshold = dot(across, face_right) >= 0.0 ? face_threshold.x : face_threshold.y;
-		lit = smoothstep(around - face_softness, around + face_softness, threshold) * attenuation;
+		lit = smoothstep(around - face_softness, around + face_softness, threshold) * (LIGHT_IS_DIRECTIONAL ? 1.0 : attenuation);
 	} else {
-		lit = (dot(NORMAL, LIGHT) * 0.5 + 0.5) * attenuation;
+		lit = (dot(NORMAL, LIGHT) * 0.5 + 0.5) * (LIGHT_IS_DIRECTIONAL ? 1.0 : attenuation);
 	}
 	lit *= lightmap_sample.g;
 	vec3 tone;
@@ -207,11 +211,14 @@ void light() {
 	} else {
 		tone = mix(shade_color.rgb, vec3(1.0), smoothstep(shade_threshold - shade_softness, shade_threshold + shade_softness, lit));
 	}
+	// A cast shadow takes the band to the shade tone (the ramp's first texel), through its own soft edge.
+	vec3 shaded_tone = use_ramp ? texture(ramp, vec2(0.005, (floor(clamp((1.0 - lightmap_sample.a) * float(ramp_rows), 0.0, float(ramp_rows - 1))) + 0.5) / float(ramp_rows))).rgb : shade_color.rgb;
+	tone = mix(shaded_tone, tone, shadow);
 	DIFFUSE_LIGHT += tone * LIGHT_COLOR / PI;
 	float size = specular_size * lightmap_sample.b;
 	if (size > 0.0) {
 		float facing = dot(NORMAL, normalize(VIEW + LIGHT));
 		float edge = 1.0 - size * size;
-		SPECULAR_LIGHT += smoothstep(edge - 0.002, edge + 0.002, facing) * attenuation * specular_energy * lightmap_sample.r * LIGHT_COLOR / PI;
+		SPECULAR_LIGHT += smoothstep(edge - 0.002, edge + 0.002, facing) * shadow * specular_energy * lightmap_sample.r * LIGHT_COLOR / PI;
 	}
 }

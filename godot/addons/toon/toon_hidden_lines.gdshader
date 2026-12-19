@@ -28,10 +28,17 @@ void vertex() {
 }
 
 void fragment() {
-	// Reversed z: a smaller depth is farther. Drawn only where the ring lies behind the opaque scene.
+	// Drawn only where the ring lies behind the opaque scene. Forward+ and Mobile use reversed z (a smaller depth is
+	// farther); Compatibility keeps OpenGL's (a larger depth is farther).
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	if (FRAGCOORD.z <= texture(depth_texture, SCREEN_UV).r) {
+		discard;
+	}
+#else
 	if (FRAGCOORD.z >= texture(depth_texture, SCREEN_UV).r) {
 		discard;
 	}
+#endif
 	ALBEDO = line_color.rgb;
 	ALPHA = line_color.a;
 }

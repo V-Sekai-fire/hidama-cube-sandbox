@@ -47,6 +47,7 @@ var _retry_seconds := 0.0
 var _cubes := {}
 ## The headset's camera while an XR interface runs; null on desktop.
 var xr_camera: XRCamera3D
+var _holding_controller: XRController3D
 var _cube_mesh := BoxMesh.new()
 ## A dead link greys every cube out the same way, so the cubes share one translucent material for it.
 var _frozen_material := _new_frozen_material()
@@ -106,6 +107,40 @@ func _start_xr() -> void:
 	origin.add_child(xr_camera)
 	$Camera/Lines.reparent(xr_camera, false)
 	xr_camera.current = true
+	for hand in ["left_hand", "right_hand"]:
+		var controller := XRController3D.new()
+		controller.name = "Controller_" + hand
+		controller.tracker = hand
+		origin.add_child(controller)
+		var pointer := MeshInstance3D.new()
+		var beam := CylinderMesh.new()
+		beam.top_radius = 0.002
+		beam.bottom_radius = 0.002
+		beam.height = POINTER_METRES
+		pointer.mesh = beam
+		pointer.rotation_degrees.x = -90.0
+		pointer.position.z = -POINTER_METRES / 2.0
+		controller.add_child(pointer)
+		controller.button_pressed.connect(_on_controller_pressed.bind(controller))
+		controller.button_released.connect(_on_controller_released.bind(controller))
+
+
+## The trigger grabs along the controller's aim and lets go; the hand follows the aim while held.
+func _on_controller_pressed(p_button: String, p_controller: XRController3D) -> void:
+	if p_button in TRIGGER_BUTTONS and grab_along(p_controller.global_position, -p_controller.global_basis.z, -p_controller.global_basis.z):
+		_holding_controller = p_controller
+
+
+func _on_controller_released(p_button: String, p_controller: XRController3D) -> void:
+	if p_button in TRIGGER_BUTTONS and p_controller == _holding_controller:
+		_holding_controller = null
+		_release()
+
+
+func _follow_controller() -> void:
+	if held == null or _holding_controller == null:
+		return
+	held.hand = held.hand_for(_holding_controller.global_position, -_holding_controller.global_basis.z)
 
 
 ## Starts on a given transport, skipping discovery.
@@ -217,13 +252,19 @@ func _unhandled_input(p_event: InputEvent) -> void:
 		held.hand = held.hand_for(camera.project_ray_origin(motion.position), camera.project_ray_normal(motion.position))
 
 
-## Grabs the nearest cube under the screen point: GRAB goes out, the hand starts at the cube.
+## Grabs the nearest cube under the screen point.
 func _grab_at(p_screen: Vector2) -> void:
-	if _phase != Phase.UP or held != null:
-		return
 	var camera: Camera3D = $Camera
-	var origin := camera.project_ray_origin(p_screen)
-	var direction := camera.project_ray_normal(p_screen)
+	grab_along(camera.project_ray_origin(p_screen), camera.project_ray_normal(p_screen), -camera.global_basis.z)
+
+
+## Grabs the nearest cube along a ray (the mouse's or a controller's): GRAB goes out, the hand starts at the
+## cube. Returns whether a cube was hit.
+func grab_along(p_origin: Vector3, p_direction: Vector3, p_facing: Vector3) -> bool:
+	if _phase != Phase.UP or held != null:
+		return false
+	var origin := p_origin
+	var direction := p_direction
 	var best_key := ""
 	var best_distance := INF
 	for cube_key: String in _cubes:
@@ -237,15 +278,16 @@ func _grab_at(p_screen: Vector2) -> void:
 				best_distance = distance
 				best_key = cube_key
 	if best_key.is_empty():
-		return
+		return false
 	var cube: Dictionary = feed.cubes[best_key]
 	var node: Node3D = _cubes[best_key]
 	held = CubeHold.new().setup(cube.zone, cube.gid, node.global_position, origin + direction * best_distance,
-			-camera.global_basis.z, cube.rotation_codes)
+			p_facing, cube.rotation_codes)
 	_releasing.erase(cube.gid)
 	_hand_at_last_push = held.hand
 	_push_tick = -1
 	transport.send_datagram(CubeHold.request(CubeHold.OP_GRAB, held.zone, held.gid, player))
+	return true
 
 
 ## Lets go: the last pose and throw velocity, then RELEASE, sent again until the authority answers.

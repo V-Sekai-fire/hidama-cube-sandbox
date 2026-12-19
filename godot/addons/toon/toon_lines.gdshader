@@ -8,7 +8,11 @@ render_mode unshaded, depth_test_disabled, depth_draw_never, cull_disabled, fog_
 
 uniform sampler2D screen_texture : hint_screen_texture, filter_nearest;
 uniform sampler2D depth_texture : hint_depth_texture, filter_nearest;
+#if CURRENT_RENDERER == RENDERER_FORWARD_PLUS
+// Only Forward+ renders a normal-roughness buffer; Mobile and Compatibility (WebGL 2) rebuild normals from depth
+// and have no channel for line brushes (ToonMeshBake carries those on the mesh there).
 uniform sampler2D normal_texture : hint_normal_roughness_texture, filter_nearest;
+#endif
 
 group_uniforms lines;
 uniform bool lines_enabled = true;
@@ -74,26 +78,60 @@ void vertex() {
 	POSITION = vec4(VERTEX.xy, 1.0, 1.0);
 }
 
+// Compatibility (WebGL 2) keeps OpenGL's depth: far is 1 and NDC z is depth * 2 - 1. Forward+ and Mobile use
+// reversed z: far is 0 and NDC z is the depth itself.
+float ndc_depth(float p_raw) {
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	return p_raw * 2.0 - 1.0;
+#else
+	return p_raw;
+#endif
+}
+
 float view_depth(vec2 p_uv, mat4 p_inverse_projection) {
-	float raw = texture(depth_texture, p_uv).r;
-	vec4 view = p_inverse_projection * vec4(p_uv * 2.0 - 1.0, raw, 1.0);
+	vec4 view = p_inverse_projection * vec4(p_uv * 2.0 - 1.0, ndc_depth(texture(depth_texture, p_uv).r), 1.0);
 	return -view.z / view.w;
 }
 
-vec3 view_normal(vec2 p_uv) {
+vec3 view_position(vec2 p_uv, mat4 p_inverse_projection) {
+	vec4 view = p_inverse_projection * vec4(p_uv * 2.0 - 1.0, ndc_depth(texture(depth_texture, p_uv).r), 1.0);
+	return view.xyz / view.w;
+}
+
+vec3 view_normal(vec2 p_uv, vec2 p_pixel, mat4 p_inverse_projection) {
+#if CURRENT_RENDERER == RENDERER_FORWARD_PLUS
 	return normalize(texture(normal_texture, p_uv).xyz * 2.0 - 1.0);
+#else
+	// From depth: the differences toward the nearer neighbour on each axis, so an edge does not bend the normal.
+	vec3 here = view_position(p_uv, p_inverse_projection);
+	vec3 right = view_position(p_uv + vec2(p_pixel.x, 0.0), p_inverse_projection) - here;
+	vec3 left = here - view_position(p_uv - vec2(p_pixel.x, 0.0), p_inverse_projection);
+	vec3 up = view_position(p_uv + vec2(0.0, p_pixel.y), p_inverse_projection) - here;
+	vec3 down = here - view_position(p_uv - vec2(0.0, p_pixel.y), p_inverse_projection);
+	vec3 across = abs(right.z) < abs(left.z) ? right : left;
+	vec3 along = abs(up.z) < abs(down.z) ? up : down;
+	vec3 normal = normalize(cross(across, along));
+	return dot(normal, here) > 0.0 ? -normal : normal;
+#endif
 }
 
 bool is_sky(vec2 p_uv) {
-	// Reversed z: the far plane reads 0.
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	return texture(depth_texture, p_uv).r >= 1.0;
+#else
 	return texture(depth_texture, p_uv).r <= 0.0;
+#endif
 }
 
 // The toon surface writes brush * 8 + size level into roughness, which this texture returns decoded, in the
 // buffer's 128 exact steps. Anything not a toon surface reads as brush 15 (roughness 1).
 ivec2 brush_at(vec2 p_uv) {
+#if CURRENT_RENDERER == RENDERER_FORWARD_PLUS
 	int index = clamp(int(round(texture(normal_texture, p_uv).w * 127.0)), 0, 127);
 	return ivec2(index >> 3, index & 7);
+#else
+	return ivec2(15, 7);
+#endif
 }
 
 // [line strength, brush] of the edge test centred at p_uv.
@@ -120,7 +158,7 @@ vec2 edge_at(vec2 p_uv, vec2 p_pixel, float p_base_width, mat4 p_inverse_project
 		return vec2(0.0, float(brush.x));
 	}
 	vec2 offsets[4] = vec2[](vec2(width, 0.0), vec2(-width, 0.0), vec2(0.0, width), vec2(0.0, -width));
-	vec3 normal = view_normal(p_uv);
+	vec3 normal = view_normal(p_uv, p_pixel, p_inverse_projection);
 	float line = 0.0;
 	for (int i = 0; i < 4; i++) {
 		vec2 uv = p_uv + offsets[i] * p_pixel;
@@ -138,7 +176,16 @@ vec2 edge_at(vec2 p_uv, vec2 p_pixel, float p_base_width, mat4 p_inverse_project
 		float other = view_depth(uv, p_inverse_projection);
 		float jump = abs(other - depth) / max(min(other, depth), 1e-4);
 		line = max(line, smoothstep(depth_threshold, depth_threshold * 2.0, jump));
-		float turn = degrees(acos(clamp(dot(normal, view_normal(uv)), -1.0, 1.0)));
+#if CURRENT_RENDERER == RENDERER_FORWARD_PLUS
+		float turn = degrees(acos(clamp(dot(normal, view_normal(uv, p_pixel, p_inverse_projection)), -1.0, 1.0)));
+#else
+		// The surface's turn through this pixel along the offset: the angle between the steps toward and away
+		// from the neighbour, a width apart, which averages out depth noise a one-pixel normal would not.
+		vec3 here = view_position(p_uv, p_inverse_projection);
+		vec3 ahead = view_position(uv, p_inverse_projection) - here;
+		vec3 behind = here - view_position(p_uv - offsets[i] * p_pixel, p_inverse_projection);
+		float turn = (dot(ahead, ahead) > 0.0 && dot(behind, behind) > 0.0) ? degrees(acos(clamp(dot(normalize(ahead), normalize(behind)), -1.0, 1.0))) : 0.0;
+#endif
 		line = max(line, smoothstep(crease_minimum, max(crease_maximum, crease_minimum + 0.01), turn));
 		int other_brush = brush_at(uv).x;
 		if (other_brush != brush.x && other_brush < 15 && brush.x < 15) {
@@ -171,7 +218,7 @@ void fragment() {
 
 	vec3 color = scene;
 	if (rim_enabled && !here_is_sky) {
-		vec3 normal = view_normal(SCREEN_UV);
+		vec3 normal = view_normal(SCREEN_UV, pixel, INV_PROJECTION_MATRIX);
 		vec2 rim_uv = SCREEN_UV + normalize(normal.xy + 1e-6) * rim_offset_pixels * pixel;
 		float gap = is_sky(rim_uv) ? rim_depth_gap * 2.0 : view_depth(rim_uv, INV_PROJECTION_MATRIX) - depth;
 		color += step(rim_depth_gap, gap) * rim_color.rgb * rim_strength;
