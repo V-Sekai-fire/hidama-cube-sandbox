@@ -43,9 +43,23 @@ static func from_query(p_search: String, p_server_host: String) -> Dictionary:
 const SERVER_HOST_SETTING := "hidama/server_host"
 
 
+## The desktop's query string: user arguments after `--`, each `--name=value`, so a desktop run takes
+## --gw, --disc, --cert and --zone as the page takes ?gw=, ?disc=, ?cert= and &zone=.
+static func search_from_arguments(p_arguments: PackedStringArray) -> String:
+	var pairs := PackedStringArray()
+	for argument in p_arguments:
+		if not argument.begins_with("--"):
+			continue
+		var separator := argument.find("=")
+		if separator > 2:
+			pairs.append("%s=%s" % [argument.substr(2, separator - 2).uri_encode(), argument.substr(separator + 1).uri_encode()])
+	return "" if pairs.is_empty() else "?" + "&".join(pairs)
+
+
 static func from_page() -> Dictionary:
 	if not OS.has_feature("web"):
-		return from_query("", str(ProjectSettings.get_setting(SERVER_HOST_SETTING, "")))
+		return from_query(search_from_arguments(OS.get_cmdline_user_args()),
+				str(ProjectSettings.get_setting(SERVER_HOST_SETTING, "")))
 	var search: Variant = JavaScriptBridge.eval("window.location.search", true)
 	var host: Variant = JavaScriptBridge.eval(
 			"document.querySelector('meta[name=\"hidama-server\"]')?.content ?? ''", true)

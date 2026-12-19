@@ -182,6 +182,14 @@ func _check_config(p_config: Script) -> void:
 	_expect(desktop.discovery_url == "https://desk.test/cert-hash", "config: desktop host has no /cert-hash url")
 	ProjectSettings.set_setting("hidama/server_host", "")
 	_expect(p_config.from_page().url.is_empty(), "config: a desktop build with no host setting has a server")
+	var argued: Dictionary = p_config.from_query(p_config.search_from_arguments(PackedStringArray([
+			"--gw=https://127.0.0.1:7443/zone", "--disc=http://127.0.0.1:7444/cert-hash", "--cert=q8+/3=",
+			"--zone=12", "--golden=/tmp/x", "stray"])), "desk.test")
+	_expect(argued.url == "https://127.0.0.1:7443/zone", "config: --gw= not read, url %s" % argued.url)
+	_expect(argued.discovery_url == "http://127.0.0.1:7444/cert-hash", "config: --disc= not read")
+	_expect(argued.certificate_hash == "q8+/3=", "config: --cert= not kept byte for byte, %s" % argued.certificate_hash)
+	_expect(argued.zone == 12, "config: --zone= not read")
+	_expect(p_config.search_from_arguments(PackedStringArray(["--golden"])).is_empty(), "config: a bare flag became a parameter")
 
 
 # The project opens the cube sandbox, with no autoload of another client.
