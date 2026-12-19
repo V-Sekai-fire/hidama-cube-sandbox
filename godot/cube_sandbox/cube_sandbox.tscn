@@ -1,13 +1,23 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=9 format=3]
 
 [ext_resource type="Script" path="res://cube_sandbox/cube_sandbox.gd" id="1"]
 [ext_resource type="Script" path="res://cube_sandbox/cube_sandbox_hud.gd" id="2"]
+[ext_resource type="Shader" path="res://addons/toon/toon.gdshader" id="3"]
+[ext_resource type="Shader" path="res://addons/toon/toon_lines.gdshader" id="4"]
 
 [sub_resource type="PlaneMesh" id="PlaneMesh_ground"]
 size = Vector2(10, 10)
 
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ground"]
-albedo_color = Color(0.07, 0.1, 0.23, 1)
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_ground"]
+shader = ExtResource("3")
+shader_parameter/base_color = Color(0.07, 0.1, 0.23, 1)
+
+[sub_resource type="QuadMesh" id="QuadMesh_lines"]
+flip_faces = true
+size = Vector2(2, 2)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_lines"]
+shader = ExtResource("4")
 
 [sub_resource type="Environment" id="Environment_sandbox"]
 background_mode = 1
@@ -25,12 +35,17 @@ environment = SubResource("Environment_sandbox")
 [node name="Camera" type="Camera3D" parent="."]
 current = true
 
+[node name="Lines" type="MeshInstance3D" parent="Camera"]
+extra_cull_margin = 16384.0
+mesh = SubResource("QuadMesh_lines")
+material_override = SubResource("ShaderMaterial_lines")
+
 [node name="Sun" type="DirectionalLight3D" parent="."]
 light_energy = 1.05
 
 [node name="Ground" type="MeshInstance3D" parent="."]
 mesh = SubResource("PlaneMesh_ground")
-surface_material_override/0 = SubResource("StandardMaterial3D_ground")
+surface_material_override/0 = SubResource("ShaderMaterial_ground")
 
 [node name="Cubes" type="Node3D" parent="."]
 

@@ -27,6 +27,7 @@ enum Phase { IDLE, DISCOVERING, CONNECTING, UP, WAITING }
 ## False in tests, which hand over their own transport with start_with_transport().
 @export var autostart := true
 
+const TOON_SHADER := preload("res://addons/toon/toon.gdshader")
 var configuration := {}
 var transport: Object
 ## The certificate-hash fetch over HTTP/3; tests swap in a fake with the same methods.
@@ -45,6 +46,8 @@ var _releasing := {}
 var _retry_seconds := 0.0
 var _cubes := {}
 var _cube_mesh := BoxMesh.new()
+## A dead link greys every cube out the same way, so the cubes share one translucent material for it.
+var _frozen_material := _new_frozen_material()
 
 @onready var _cube_parent: Node3D = $Cubes
 @onready var _hud: Control = $Interface/Hud
@@ -308,11 +311,24 @@ func _draw_cubes() -> void:
 		node.transform = Transform3D(EntityPacket.rotation_basis(cube.rotation_codes), position)
 
 
+static func _new_frozen_material() -> StandardMaterial3D:
+	var grey := Color(0.25, 0.26, 0.28)
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(grey, 0.55)
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.emission_enabled = true
+	material.emission = grey * 0.1
+	return material
+
+
 func _new_cube(p_cube: Dictionary) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
 	node.name = "Cube_%d_%d" % [p_cube.zone, p_cube.gid]
 	node.mesh = _cube_mesh
-	node.material_override = StandardMaterial3D.new()
+	var toon := ShaderMaterial.new()
+	toon.shader = TOON_SHADER
+	node.set_meta("toon", toon)
+	node.material_override = toon
 	node.set_meta("zone", p_cube.zone)
 	node.set_meta("gid", p_cube.gid)
 	_cube_parent.add_child(node)
@@ -327,8 +343,8 @@ func apply_scheme(p_scheme: String) -> void:
 	var c: Dictionary = Schemes.SCHEMES[scheme]
 	var environment: Environment = $Environment.environment
 	environment.background_color = c.paper
-	var ground: StandardMaterial3D = $Ground.get_surface_override_material(0)
-	ground.albedo_color = c.paper_2
+	var ground: ShaderMaterial = $Ground.get_surface_override_material(0)
+	ground.set_shader_parameter("base_color", c.paper_2)
 	_hud.set_scheme(scheme)
 	_paint_cubes()
 
@@ -339,19 +355,15 @@ func _paint_cubes() -> void:
 	var frozen := _phase != Phase.UP and _was_up
 	for cube_key: String in _cubes:
 		var node: MeshInstance3D = _cubes[cube_key]
-		var material: StandardMaterial3D = node.material_override
 		var hue: int = int(node.get_meta("gid")) - 1 + 5 * zones.find(int(node.get_meta("zone")))
 		var base: Color = Schemes.CUBE_COLORS[posmod(hue, Schemes.CUBE_COLORS.size())]
-		material.emission_enabled = true
 		if frozen:
-			var grey := Color(0.25, 0.26, 0.28)
-			material.albedo_color = Color(grey, 0.55)
-			material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			material.emission = grey * 0.1
+			node.material_override = _frozen_material
 		else:
-			material.albedo_color = base
-			material.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
-			material.emission = c.good * 0.5 if _holder_of(cube_key) != 0 else base * 0.14
+			var toon: ShaderMaterial = node.get_meta("toon")
+			toon.set_shader_parameter("base_color", base)
+			toon.set_shader_parameter("emission_color", c.good * 0.5 if _holder_of(cube_key) != 0 else base * 0.14)
+			node.material_override = toon
 
 
 func _zones_drawn() -> Array[int]:

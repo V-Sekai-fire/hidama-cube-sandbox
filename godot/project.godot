@@ -13,3 +13,11 @@ config/features=PackedStringArray("4.8", "Double Precision", "Forward Plus")
 [hidama]
 
 server_host=""
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/toon/plugin.cfg")
+
+[xr]
+
+shaders/enabled=true
