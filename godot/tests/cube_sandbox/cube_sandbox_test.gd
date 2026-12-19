@@ -239,6 +239,7 @@ func _check_scene_draws_cubes(p_packet: Script, p_scene: PackedScene) -> void:
 	await process_frame
 	var cubes: Dictionary = sandbox.call("cube_nodes")
 	_expect(cubes.size() == CUBE_COUNT, "scene: %d cubes drawn, wanted %d" % [cubes.size(), CUBE_COUNT])
+	_expect(sandbox.get_node_or_null("XROrigin") == null and not root.use_xr, "scene: with no XR interface running, no XR rig is built")
 	var third: Node3D = cubes.get("%d:3" % ZONE)
 	_expect(third != null and third.position.is_equal_approx(Vector3(0.3, 0.09, -0.15)), "scene: cube 3 is not at its pose")
 	sandbox.queue_free()

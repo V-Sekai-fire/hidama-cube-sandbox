@@ -45,6 +45,8 @@ var _hand_at_last_push := Vector3.ZERO
 var _releasing := {}
 var _retry_seconds := 0.0
 var _cubes := {}
+## The headset's camera while an XR interface runs; null on desktop.
+var xr_camera: XRCamera3D
 var _cube_mesh := BoxMesh.new()
 ## A dead link greys every cube out the same way, so the cubes share one translucent material for it.
 var _frozen_material := _new_frozen_material()
@@ -66,6 +68,7 @@ func _ready() -> void:
 	_hud.reset_pressed.connect(reset_positions)
 	_hud.scheme_chosen.connect(apply_scheme)
 	apply_scheme(scheme)
+	_start_xr()
 	if not autostart:
 		return
 	configuration = Config.from_page()
@@ -77,6 +80,32 @@ func _ready() -> void:
 		_show("This build has no WebTransport.")
 		return
 	_begin_attempt()
+
+
+## The headset's view, when an XR interface is running (OpenXR starts with --xr-mode on): the rig stands on the
+## floor below the desktop camera, turned toward the cubes, and the line pass moves to the XR camera, which
+## draws it in each eye. With no XR interface running, nothing changes.
+func _start_xr() -> void:
+	var running: XRInterface = null
+	for entry: Dictionary in XRServer.get_interfaces():
+		var candidate := XRServer.find_interface(entry.name)
+		if candidate != null and candidate.is_initialized():
+			running = candidate
+			break
+	if running == null:
+		return
+	XRServer.primary_interface = running
+	get_viewport().use_xr = true
+	var origin := XROrigin3D.new()
+	origin.name = "XROrigin"
+	add_child(origin)
+	var toward := CAMERA_TARGET - CAMERA_POSITION
+	origin.global_transform = Transform3D(Basis.looking_at(Vector3(toward.x, 0.0, toward.z)), Vector3(CAMERA_POSITION.x, 0.0, CAMERA_POSITION.z))
+	xr_camera = XRCamera3D.new()
+	xr_camera.name = "XRCamera"
+	origin.add_child(xr_camera)
+	$Camera/Lines.reparent(xr_camera, false)
+	xr_camera.current = true
 
 
 ## Starts on a given transport, skipping discovery.
